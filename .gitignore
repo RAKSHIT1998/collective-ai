@@ -14,3 +14,5 @@ coverage/
 # local runtime state
 dump.rdb
 *.rdb
+apps/web/next-env.d.ts
+*.tsbuildinfo

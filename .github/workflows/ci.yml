@@ -1,0 +1,105 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_USER: collective
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: collective_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U collective" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-bookworm
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://collective:ci-only-password@localhost:5432/collective_test?sslmode=disable
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Lint
+        run: make backend-lint
+      - name: Unit tests
+        run: make backend-test
+      - name: Integration tests
+        run: make integration-test
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npx jest
+      - name: Bundle (Android + iOS JS)
+        run: npx expo export --platform android --platform ios --output-dir dist
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Secret scan, tracked-file hygiene, npm audit
+        run: scripts/security-check.sh
+
+  images:
+    runs-on: ubuntu-latest
+    needs: [go]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build coordinator image
+        run: docker build -f infrastructure/docker/coordinator.Dockerfile -t collective/coordinator:ci .
+      - name: Build worker image
+        run: docker build -f infrastructure/docker/gpu-worker.Dockerfile -t collective/gpu-worker:ci .
+      - name: Images run as non-root
+        run: |
+          for i in coordinator gpu-worker; do
+            uid="$(docker run --rm --entrypoint id collective/$i:ci -u)"; test "$uid" != "0"
+          done

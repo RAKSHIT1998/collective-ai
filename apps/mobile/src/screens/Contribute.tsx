@@ -2,7 +2,7 @@
 // coordinator-measured stats. Phone contribution is not implemented yet and
 // this screen says so rather than showing a toggle that does nothing.
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../core/api';
@@ -104,14 +104,31 @@ export function Contribute() {
           </>
         ) : (
           <Button title="Create enrollment token" loading={busy} onPress={async () => {
-            setBusy(true);
-            try {
-              setToken(await app.api.enrollmentToken('mobile-app'));
-            } catch (e) {
-              setErr(e instanceof ApiError ? e.message : 'Could not create a token.');
-            } finally {
-              setBusy(false);
-            }
+            const create = async () => {
+              setBusy(true);
+              try {
+                setToken(await app.api.enrollmentToken('mobile-app'));
+              } catch (e) {
+                if (e instanceof ApiError && e.code === 'contribution_consent_required') return askConsent();
+                setErr(e instanceof ApiError ? e.message : 'Could not create a token.');
+              } finally {
+                setBusy(false);
+              }
+            };
+            const askConsent = () => Alert.alert(
+              'Contribute compute?',
+              'Your server will process other people’s requests, so it will see their prompts and answers. You agree not to log or retain them. Electricity and hardware wear are your cost; you earn credits for completed work. You can revoke a worker at any time.',
+              [{ text: 'Cancel', style: 'cancel' }, { text: 'I agree', onPress: async () => {
+                try {
+                  const { current_policy_version } = await app.api.consents();
+                  await app.api.recordConsent('compute_contribution', true, current_policy_version);
+                  await create();
+                } catch (e) {
+                  setErr(e instanceof ApiError ? e.message : 'Could not record consent.');
+                }
+              } }],
+            );
+            await create();
           }} />
         )}
       </Card>

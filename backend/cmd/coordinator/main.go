@@ -50,6 +50,36 @@ func main() {
 		fmt.Println(base64.StdEncoding.EncodeToString(seed))
 		return
 	}
+	if cmd == "production-check" { // static config audit; no services contacted
+		cfg, err := config.Load()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "configuration invalid:\n  "+strings.ReplaceAll(err.Error(), "\n", "\n  "))
+			os.Exit(1)
+		}
+		if issues := cfg.ProductionIssues(); len(issues) > 0 {
+			fmt.Fprintln(os.Stderr, "NOT production ready:")
+			for _, i := range issues {
+				fmt.Fprintln(os.Stderr, "  - "+i)
+			}
+			os.Exit(1)
+		}
+		fmt.Println("production configuration: ok")
+		return
+	}
+	if cmd == "healthcheck" { // for container HEALTHCHECK; images ship no curl
+		addr := os.Getenv("HTTP_ADDR")
+		if addr == "" || strings.HasPrefix(addr, ":") {
+			addr = "127.0.0.1" + addr
+		}
+		if !strings.Contains(addr, ":") {
+			addr += ":8080"
+		}
+		res, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://" + addr + "/healthz")
+		if err != nil || res.StatusCode != 200 {
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cmd, os.Args[2:]); err != nil {
@@ -150,6 +180,11 @@ func serve(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) error {
 	}
 	if pending, _ := db.Pending(ctx, pool); len(pending) > 0 {
 		return fmt.Errorf("pending migrations: %v", pending)
+	}
+	// Idempotent: inserts missing catalogue entries and refreshes their
+	// verified artefact metadata; never changes admin-set status or prices.
+	if _, err := models.SeedModels(ctx, pool); err != nil {
+		return fmt.Errorf("seed models: %w", err)
 	}
 	ropt, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {

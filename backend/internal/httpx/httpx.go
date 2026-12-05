@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,14 @@ func RequestID(ctx context.Context) string {
 
 // JSON writes a JSON response.
 func JSON(w http.ResponseWriter, status int, v any) {
+	// List responses always carry an array: a nil slice would encode as null.
+	if m, ok := v.(map[string]any); ok {
+		if d, ok := m["data"]; ok {
+			if rv := reflect.ValueOf(d); rv.Kind() == reflect.Slice && rv.IsNil() {
+				m["data"] = []any{}
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if v != nil {

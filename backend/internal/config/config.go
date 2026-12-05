@@ -140,3 +140,46 @@ func Load() (*Config, error) {
 	}
 	return c, errors.Join(errs...)
 }
+
+// ProductionIssues lists configuration that is unsafe for a production
+// deployment. It does not contact any service; `coordinator check` covers
+// connectivity. An empty result means the static configuration is acceptable.
+func (c *Config) ProductionIssues() []string {
+	var out []string
+	if c.Env != "production" {
+		out = append(out, "COLLECTIVE_ENV is not \"production\"")
+	}
+	if strings.Contains(c.DatabaseURL, "sslmode=disable") || !strings.Contains(c.DatabaseURL, "sslmode=") {
+		out = append(out, "DATABASE_URL must set sslmode=require or verify-full")
+	}
+	if !strings.HasPrefix(c.RedisURL, "rediss://") && !isLoopbackURL(c.RedisURL) {
+		out = append(out, "REDIS_URL should use TLS (rediss://) unless Redis is on a private loopback/network link")
+	}
+	if len(c.AccessTokenSecret) < 48 {
+		out = append(out, "ACCESS_TOKEN_SECRET should be at least 48 characters (openssl rand -hex 32 gives 64)")
+	}
+	for _, bad := range []string{"change-me", "changeme", "secret", "example", "collective_dev"} {
+		if strings.Contains(strings.ToLower(string(c.AccessTokenSecret)), bad) || strings.Contains(c.DatabaseURL, ":"+bad+"@") {
+			out = append(out, "a placeholder value ("+bad+") is used for a secret")
+			break
+		}
+	}
+	if len(c.CORSOrigins) == 0 {
+		out = append(out, "CORS_ORIGINS is empty")
+	}
+	for _, o := range c.CORSOrigins {
+		if o == "*" {
+			out = append(out, "CORS_ORIGINS must not be *")
+		} else if strings.HasPrefix(o, "http://") {
+			out = append(out, "CORS origin "+o+" is not https")
+		}
+	}
+	if c.AccessTokenTTL > time.Hour {
+		out = append(out, "ACCESS_TOKEN_TTL above 1h weakens revocation")
+	}
+	return out
+}
+
+func isLoopbackURL(u string) bool {
+	return strings.Contains(u, "://localhost") || strings.Contains(u, "://127.0.0.1") || strings.Contains(u, "@localhost") || strings.Contains(u, "@127.0.0.1")
+}

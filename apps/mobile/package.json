@@ -1,6 +1,6 @@
 {
-  "name": "mobile",
-  "version": "1.0.0",
+  "name": "@collective/mobile",
+  "version": "0.1.0",
   "main": "index.ts",
   "dependencies": {
     "@noble/curves": "1.9.7",
@@ -35,7 +35,12 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
+    "test": "jest",
+    "test:live": "jest __tests__/live.test.ts",
+    "bundle": "expo export --platform android --platform ios --output-dir dist",
+    "prebuild": "expo prebuild --clean"
   },
   "private": true
 }

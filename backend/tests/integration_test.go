@@ -526,6 +526,9 @@ func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 func TestEraseSharedContent(t *testing.T) {
 	e := setup(t)
+	if r := e.call("GET", "/v1/developer/api-keys", func() string { tk, _ := e.user(); return tk }(), nil); !strings.Contains(string(r.Body), `"data":[]`) {
+		t.Fatalf("empty list must be [] not null: %s", r.Body)
+	}
 	owner, _ := e.user("compute_contribution")
 	alice, _ := e.user("shared_inference")
 	bob, _ := e.user("shared_inference")

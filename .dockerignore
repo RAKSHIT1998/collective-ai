@@ -1,0 +1,12 @@
+**/node_modules
+**/.expo
+**/.next
+apps
+third_party
+bin
+.models
+.worker-data
+.env
+*.env.local
+*.rdb
+.git

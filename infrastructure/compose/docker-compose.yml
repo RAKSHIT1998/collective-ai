@@ -1,0 +1,78 @@
+# Local development stack. Run from the repository root:
+#   make infra-up            # postgres + redis only (run the coordinator natively)
+#   make compose-up          # postgres + redis + coordinator in containers
+#   make compose-worker      # also start a worker (needs COLLECTIVE_ENROLLMENT_TOKEN)
+# Secrets come from .env at the repository root (copy .env.example). Nothing
+# here is suitable for production as-is.
+name: collective
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: collective
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: collective
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collective -d collective"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-bookworm
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  coordinator:
+    profiles: [app]
+    image: collective/coordinator:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/coordinator.Dockerfile
+      secrets: [proxy_ca]
+    environment:
+      COLLECTIVE_ENV: development
+      DATABASE_URL: postgres://collective:${POSTGRES_PASSWORD}@postgres:5432/collective?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?set ACCESS_TOKEN_SECRET in .env}
+      COORDINATOR_SIGNING_KEY: ${COORDINATOR_SIGNING_KEY:?set COORDINATOR_SIGNING_KEY in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    ports: ["127.0.0.1:${COORDINATOR_PORT:-8080}:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    profiles: [worker]
+    image: collective/gpu-worker:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/gpu-worker.Dockerfile
+      secrets: [proxy_ca]
+    environment:
+      COLLECTIVE_COORDINATOR_URL: http://coordinator:8080
+      COLLECTIVE_ENROLLMENT_TOKEN: ${COLLECTIVE_ENROLLMENT_TOKEN:-}
+      COLLECTIVE_WORKER_NAME: compose-worker
+      COLLECTIVE_MODELS: ${COLLECTIVE_MODELS:-qwen2.5-0.5b-instruct-q4_k_m}
+      COLLECTIVE_MAX_CONCURRENCY: ${COLLECTIVE_MAX_CONCURRENCY:-1}
+    volumes: [workerdata:/var/lib/collective]
+    depends_on: [coordinator]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+secrets:
+  # Optional CA bundle for TLS-intercepting proxies, used only at build time.
+  proxy_ca:
+    file: ${PROXY_CA_FILE:-/dev/null}
+
+volumes:
+  pgdata:
+  workerdata:
