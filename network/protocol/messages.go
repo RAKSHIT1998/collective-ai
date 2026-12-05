@@ -92,6 +92,10 @@ type JobEventBatch struct {
 	FencingToken int64  `json:"fencing_token"`
 	Delta        string `json:"delta"`
 	Tokens       int    `json:"tokens"`
+	// Offset is the UTF-8 byte length of the output already sent in this
+	// attempt. Optional; when present the coordinator treats a resent batch
+	// as a no-op, so workers can retry after a lost response.
+	Offset *int64 `json:"offset,omitempty"`
 }
 
 // JobCompletion finalizes a job attempt. Token counts are the worker's

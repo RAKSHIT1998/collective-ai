@@ -123,6 +123,11 @@ export async function registerMobileWorker(opts: {
   return { workerId: body.worker_id, privateKey: b64urlEncode(seed), coordinatorKey: info.coordinator_public_key, baseUrl: opts.baseUrl };
 }
 
+/** UTF-8 byte length, matching the coordinator's octet_length. */
+export function utf8Length(s: string): number {
+  return enc.encode(s).length;
+}
+
 export class SignedClient {
   private seed: Uint8Array;
   constructor(private id: WorkerIdentity, private random: RandomBytes, private fetchImpl: typeof fetch = fetch) {
@@ -300,6 +305,9 @@ export class MobileWorker {
     const g = await this.o.gate().catch(() => ({ ok: false, reason: 'gate error' }));
     if (!g.ok || this.stopper.signal.aborted) {
       await this.client.post(`${base}/reject`, { fencing_token, reason: `device not eligible: ${g.reason ?? 'stopping'}` }).catch(() => undefined);
+      // Tell the coordinator now rather than at the next heartbeat, so it stops offering work.
+      this.gate = g;
+      await this.heartbeat(false).catch(() => undefined);
       return;
     }
     try {
@@ -318,28 +326,38 @@ export class MobileWorker {
     this.stopper.signal.addEventListener('abort', onStop, { once: true });
     const gateTimer = setInterval(async () => {
       const r = await this.o.gate().catch(() => ({ ok: false, reason: 'gate error' }));
-      if (!r.ok && !gen.signal.aborted) { failReason = `device became ineligible: ${r.reason}`; gen.abort(); }
+      if (!r.ok && !gen.signal.aborted) { failReason = `device became ineligible: ${r.reason}`; this.gate = r; gen.abort(); }
     }, this.o.gateCheckMs ?? 2000);
 
     let buf = '';
     let bufToks = 0;
     let last = Date.now();
+    let sentBytes = 0; // UTF-8 bytes acknowledged so far: makes resends idempotent
     let sending: Promise<void> = Promise.resolve();
     const flush = (force: boolean) => {
       if (!buf || (!force && Date.now() - last < 80 && bufToks < 24)) return;
-      const batch = { fencing_token, delta: buf, tokens: bufToks };
+      const delta = buf;
+      const tokens = bufToks;
       buf = '';
       bufToks = 0;
       last = Date.now();
-      // Batches are sent in order: each waits for the previous one.
+      // Batches are sent in order: each waits for the previous one. A lost
+      // request or response is retried with the same offset; the
+      // coordinator ignores a batch it already has.
       sending = sending.then(async () => {
         if (lostLease || cancelled) return;
-        try {
-          const r = await this.client.post<{ cancel: boolean }>(`${base}/events`, batch);
-          if (r.data?.cancel) { cancelled = true; gen.abort(); }
-        } catch {
-          lostLease = true;
-          gen.abort();
+        const batch = { fencing_token, delta, tokens, offset: sentBytes };
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const r = await this.client.post<{ cancel: boolean }>(`${base}/events`, batch);
+            sentBytes += utf8Length(delta);
+            if (r.data?.cancel) { cancelled = true; gen.abort(); }
+            return;
+          } catch (e) {
+            const permanent = e instanceof WorkerHttpError && e.status < 500;
+            if (permanent || attempt >= 5 || this.stopper.signal.aborted) { lostLease = true; gen.abort(); return; }
+            await sleep(250 * 2 ** attempt, this.stopper.signal);
+          }
         }
       });
     };
@@ -358,6 +376,7 @@ export class MobileWorker {
     flush(true);
     await sending;
     this.busy = false;
+    if (!this.gate.ok) await this.heartbeat(false).catch(() => undefined);
     try {
       if (cancelled || lostLease) {
         // Cancelled by the requester, or the lease was lost: the coordinator already knows.

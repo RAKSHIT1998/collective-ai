@@ -121,6 +121,8 @@ integration-test: ## Coordinator integration tests (WIPES TEST_DATABASE_URL; use
 	REDIS_URL="$${REDIS_URL%/*}/15" go test -count=1 ./backend/tests/...
 e2e: ## Live end-to-end check against a running coordinator + worker (+ phone worker if LIVE_LLAMA_URL is set)
 	@scripts/e2e.sh
+sim: ## Fleet simulation: 8 simulated phones, 2 coordinators (B killed mid-run), faults injected, DB audit (dev only)
+	@scripts/sim.sh
 phone-runtime: ## Serve the worker's verified model on 127.0.0.1:8091 as the llama.rn stand-in for the phone-worker test
 	$(LLAMA_SERVER) -m .worker-data/models/$(or $(LIVE_MODEL),qwen2.5-0.5b-instruct-q4_k_m).gguf --host 127.0.0.1 --port 8091 -c 4096
 security-check: ## Secret scan, Go vulnerability scan, npm audit

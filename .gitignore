@@ -16,3 +16,4 @@ dump.rdb
 *.rdb
 apps/web/next-env.d.ts
 *.tsbuildinfo
+sim-results/

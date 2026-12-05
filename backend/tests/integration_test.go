@@ -565,3 +565,49 @@ func TestEraseSharedContent(t *testing.T) {
 		t.Fatalf("second erase %v", r["erased_jobs"])
 	}
 }
+
+// Found by the fleet simulation: phones that decline offers (unplugged, not
+// on Wi-Fi) must not use up a job's retry budget, and a worker on a lossy
+// network must be able to resend an output batch without duplicating text.
+func TestDeclinesDoNotConsumeRetriesAndResendsAreIdempotent(t *testing.T) {
+	e := setup(t)
+	owner, _ := e.user("compute_contribution")
+	alice, _ := e.user("shared_inference")
+	var ws []*testWorker
+	for i := 0; i < 5; i++ {
+		ws = append(ws, e.worker(owner, "nominal"))
+	}
+	byID := map[string]*testWorker{}
+	for _, w := range ws {
+		byID[w.id] = w
+	}
+	id := e.must(e.call("POST", "/v1/inference/jobs", alice, submitBody("k", "q")), 202)["id"].(string)
+	// Four workers in a row decline the offer: more than max_attempts (3).
+	for i := 0; i < 4; i++ {
+		w := byID[e.assignedWorker(id)]
+		a := w.pollUntil()
+		e.must(w.post("/v1/worker/jobs/"+id+"/reject", protocol.LeaseAck{FencingToken: a.Lease.Lease.FencingToken, Reason: "device not eligible: unplugged"}), 200)
+		w.heartbeat("nominal", false)
+	}
+	w := byID[e.assignedWorker(id)]
+	a := w.pollUntil()
+	ft := a.Lease.Lease.FencingToken
+	e.must(w.post("/v1/worker/jobs/"+id+"/accept", protocol.LeaseAck{FencingToken: ft}), 200)
+	off := func(n int64) *int64 { return &n }
+	e.must(w.post("/v1/worker/jobs/"+id+"/events", protocol.JobEventBatch{FencingToken: ft, Delta: "héllo ", Tokens: 1, Offset: off(0)}), 200)
+	// Response lost; the worker resends the same batch: acknowledged, not re-applied.
+	e.must(w.post("/v1/worker/jobs/"+id+"/events", protocol.JobEventBatch{FencingToken: ft, Delta: "héllo ", Tokens: 1, Offset: off(0)}), 200)
+	// A batch with a gap is refused rather than corrupting the output.
+	if r := w.post("/v1/worker/jobs/"+id+"/events", protocol.JobEventBatch{FencingToken: ft, Delta: "x", Tokens: 1, Offset: off(99)}); r.code() != "offset_mismatch" {
+		t.Fatalf("gap accepted: %s", r.Body)
+	}
+	e.must(w.post("/v1/worker/jobs/"+id+"/events", protocol.JobEventBatch{FencingToken: ft, Delta: "world", Tokens: 1, Offset: off(int64(len("héllo ")))}), 200)
+	e.must(w.post("/v1/worker/jobs/"+id+"/complete", protocol.JobCompletion{FencingToken: ft, FinishReason: "stop", PromptTokens: 5, CompletionTokens: 2}), 200)
+	j := e.waitStatus(alice, id, "COMPLETED")
+	if j["output"] != "héllo world" {
+		t.Fatalf("output %q", j["output"])
+	}
+	if j["attempts"].(float64) != 5 {
+		t.Fatalf("attempts %v", j["attempts"])
+	}
+}

@@ -152,6 +152,7 @@ func (s *Service) AppendOutput(ctx context.Context, workerID, jobID string, b pr
 	if b.Tokens < 0 || b.Tokens > 4096 {
 		return false, httpx.Invalid("tokens", "tokens out of range")
 	}
+	dup := false
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		j, err := lockForWorker(ctx, tx, jobID, workerID, b.FencingToken)
 		if err != nil {
@@ -159,6 +160,18 @@ func (s *Service) AppendOutput(ctx context.Context, workerID, jobID string, b pr
 		}
 		if j.Status != Accepted && j.Status != Running {
 			return errStaleLease
+		}
+		// Retry safety: with an offset, a batch whose response was lost can be
+		// resent. A batch that already landed is acknowledged, not re-applied.
+		if b.Offset != nil {
+			switch off := *b.Offset; {
+			case off == int64(j.OutputLen):
+			case off+int64(len(b.Delta)) == int64(j.OutputLen):
+				dup = true
+				return s.extendLease(ctx, tx, j.ID, b.FencingToken)
+			default:
+				return httpx.E(409, "offset_mismatch", "batch offset does not match stored output")
+			}
 		}
 		// Output can't plausibly exceed max_tokens × 32 bytes; a worker
 		// streaming more is misbehaving.
@@ -187,7 +200,7 @@ func (s *Service) AppendOutput(ctx context.Context, workerID, jobID string, b pr
 	if errors.Is(err, errCancelled) {
 		return true, nil
 	}
-	if err == nil {
+	if err == nil && !dup {
 		s.Hub.Publish(ctx, "job:"+jobID)
 	}
 	return false, err
@@ -311,6 +324,9 @@ func (s *Service) Fail(ctx context.Context, workerID, jobID string, f protocol.J
 // requeue ends the current attempt and either re-queues the job (excluding
 // that worker) or fails it when attempts are exhausted. Any partial output
 // is discarded and clients are told to reset what they displayed.
+// maxOffersPerAttempt bounds how many times a job may be offered and declined.
+const maxOffersPerAttempt = 4
+
 func (s *Service) requeue(ctx context.Context, tx pgx.Tx, j *lockedJob, workerID, attemptStatus, reason string) error {
 	if _, err := tx.Exec(ctx, `UPDATE job_attempts SET status=$3, ended_at=now(), error=$4 WHERE job_id=$1 AND attempt_no=$2`,
 		j.ID, j.Attempts, attemptStatus, reason); err != nil {
@@ -319,7 +335,14 @@ func (s *Service) requeue(ctx context.Context, tx pgx.Tx, j *lockedJob, workerID
 	if _, err := tx.Exec(ctx, `UPDATE job_leases SET released_at=now() WHERE job_id=$1 AND released_at IS NULL`, j.ID); err != nil {
 		return err
 	}
-	if j.Attempts >= j.MaxAttempts {
+	// A worker declining an offer before running anything (unplugged phone,
+	// model missing) doesn't use up the job's retry budget; only attempts
+	// that actually ran or went silent do. Offers are still bounded overall.
+	var counted int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM job_attempts WHERE job_id=$1 AND status <> 'REJECTED'`, j.ID).Scan(&counted); err != nil {
+		return err
+	}
+	if counted >= j.MaxAttempts || j.Attempts >= j.MaxAttempts*maxOffersPerAttempt {
 		return s.finalFail(ctx, tx, j, "", "all attempts failed; last error: "+reason)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE inference_jobs SET status='QUEUED', assigned_worker_id=NULL, output_text='',

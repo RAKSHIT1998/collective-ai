@@ -167,19 +167,24 @@ func (a *Agent) execute(asg protocol.Assignment, l protocol.Lease, rt *Runtime) 
 	gctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var (
-		mu       sync.Mutex
-		buf      strings.Builder
-		bufToks  int
-		sendErr  error
-		lastSend = time.Now()
+		mu        sync.Mutex
+		buf       strings.Builder
+		bufToks   int
+		sendErr   error
+		lastSend  = time.Now()
+		sentBytes int64 // touched only by flush, which runs under flushMu
+		flushMu   sync.Mutex
 	)
 	flush := func(force bool) {
+		flushMu.Lock() // batches go out one at a time, in order
+		defer flushMu.Unlock()
 		mu.Lock()
 		if buf.Len() == 0 || (!force && time.Since(lastSend) < 80*time.Millisecond && bufToks < 24) {
 			mu.Unlock()
 			return
 		}
-		batch := protocol.JobEventBatch{FencingToken: l.FencingToken, Delta: buf.String(), Tokens: bufToks}
+		off := sentBytes
+		batch := protocol.JobEventBatch{FencingToken: l.FencingToken, Delta: buf.String(), Tokens: bufToks, Offset: &off}
 		buf.Reset()
 		bufToks = 0
 		lastSend = time.Now()
@@ -187,13 +192,24 @@ func (a *Agent) execute(asg protocol.Assignment, l protocol.Lease, rt *Runtime) 
 		var resp struct {
 			Cancel bool `json:"cancel"`
 		}
-		if _, err := a.C.Signed(context.Background(), base+"/events", batch, &resp); err != nil {
+		// Resend after a lost request/response: the offset makes it idempotent.
+		var err error
+		for attempt := 0; attempt < 5; attempt++ {
+			var status int
+			status, err = a.C.Signed(context.Background(), base+"/events", batch, &resp)
+			if err == nil || (status >= 400 && status < 500) {
+				break
+			}
+			time.Sleep(time.Duration(250<<attempt) * time.Millisecond)
+		}
+		if err != nil {
 			mu.Lock()
 			sendErr = err
 			mu.Unlock()
 			cancel()
 			return
 		}
+		sentBytes += int64(len(batch.Delta))
 		if resp.Cancel {
 			log.Info("job cancelled by coordinator; stopping")
 			mu.Lock()

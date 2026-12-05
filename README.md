@@ -63,4 +63,4 @@ Android Studio/Xcode, or EAS) — llama.rn doesn't run in Expo Go — and
 [Worker protocol](docs/protocol.md) · [Database](docs/database.md) ·
 [Security](docs/security/threat-model.md) ·
 [Mobile background](docs/mobile/background.md) ·
-[Operations](docs/operations.md) · [Status](docs/STATUS.md)
+[Operations](docs/operations.md) · [Simulation](docs/simulation.md) · [Status](docs/STATUS.md)
