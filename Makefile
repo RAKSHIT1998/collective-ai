@@ -119,8 +119,10 @@ lint: backend-lint frontend-typecheck ## Static checks for everything
 integration-test: ## Coordinator integration tests (WIPES TEST_DATABASE_URL; uses redis DB 15)
 	$(LOAD_ENV) [ -n "$${TEST_DATABASE_URL:-}" ] || { echo "TEST_DATABASE_URL not set"; exit 1; }; \
 	REDIS_URL="$${REDIS_URL%/*}/15" go test -count=1 ./backend/tests/...
-e2e: ## Live end-to-end check against a running coordinator + worker
+e2e: ## Live end-to-end check against a running coordinator + worker (+ phone worker if LIVE_LLAMA_URL is set)
 	@scripts/e2e.sh
+phone-runtime: ## Serve the worker's verified model on 127.0.0.1:8091 as the llama.rn stand-in for the phone-worker test
+	$(LLAMA_SERVER) -m .worker-data/models/$(or $(LIVE_MODEL),qwen2.5-0.5b-instruct-q4_k_m).gguf --host 127.0.0.1 --port 8091 -c 4096
 security-check: ## Secret scan, Go vulnerability scan, npm audit
 	@scripts/security-check.sh
 production-check: ## Refuse unsafe production configuration (reads env; contacts nothing)

@@ -46,8 +46,10 @@ What is not verified:
 | Push notifications (APNs/FCM) | Blocked | Needs Apple/Google credentials |
 | Privacy centre incl. server-side content erasure | Tested | Erasure endpoint integration-tested |
 | Profile: credits ledger, settings, sign out, delete account | Implemented | APIs tested |
-| Contribute: enroll a server with consent, real worker stats | Implemented | Consent gate and token flow verified via CLI and API |
-| Phone as a worker | Not started | The app says so explicitly; nothing runs in the background |
+| Contribute: enroll a server with consent, real worker stats, revoke | Implemented | Consent gate and token flow verified via CLI and API; revoke endpoint verified live |
+| Phone as a worker: protocol client (register, signed heartbeats, lease verification, streaming, cancel, complete/fail) | Verified | `liveMobileWorker.test.ts` runs the app's worker code against the live coordinator with a server worker also online: the phone tier is chosen, the answer streams to a requester, the phone's owner is credited; revocation stops it. llama-server with the same verified GGUF stands in for llama.rn |
+| Phone as a worker: eligibility gate (charging, Wi-Fi, battery, Low Power Mode, foreground) | Tested + verified | Unit tests for the gate; live test closes the gate mid-answer and the job is reassigned to the server worker without an error for the user |
+| Phone as a worker: on-device UI + llama.rn runtime | Implemented | Foreground-only "Contribute now" on the Contribute screen; typechecks and bundles; not run on a device |
 | Subscription / ad-preference UI | Not started (by design) | Payments don't exist. The UI says no plan can be bought and no ads are shown |
 
 ## Product B — contributor system
@@ -72,7 +74,8 @@ What is not verified:
 | Resumable SSE | Verified | Live |
 | Credits: holds, zero-sum settlement, append-only ledger, self-dealing | Tested | Integration tests |
 | libp2p / QUIC / relays | Not started | ADR-002 explains why outbound HTTPS comes first |
-| GPU fallback when no mobile workers | Tested | Tiering logic; mobile workers don't exist yet |
+| Mobile-first tiering with GPU fallback | Verified | Live: with a server and a phone worker online the phone got the job; when the phone dropped out, the server took it over |
+| Memory filter for phones (model resident) | Tested | Scheduler unit tests; exercised live by the phone worker |
 
 ## Product D — developer platform
 
@@ -116,5 +119,10 @@ What is not verified:
   scratch data, no secrets). It is untracked from `763d24f` onward. Nothing
   has been pushed, so history can still be rewritten if wanted.
 - The coordinator signing key has no rotation procedure; workers pin it.
-- Thermal state on phones is not readable through Expo. It is treated as OK
-  and load failures are surfaced instead.
+- Thermal state on phones is not readable through Expo. Phone workers report
+  `unknown`; the gate relies on charging, battery and Low Power Mode instead.
+- Phone contribution shares the single llama.rn context with local chat. If
+  the user chats locally during a contributed job, that job is handed back
+  (retryable) rather than queued behind the chat.
+- After the container was reset this session, the local dev database was
+  recreated empty; earlier live accounts and jobs no longer exist.

@@ -37,6 +37,10 @@ type WorkerHardware struct {
 	Runtime      string   `json:"runtime"`
 	RuntimeBuild string   `json:"runtime_build"`
 	Accelerators []string `json:"accelerators"`
+	// LoadedModels lists models currently resident in the runtime. A worker
+	// that cannot measure free memory (phones) proves capacity this way: the
+	// model already loaded, so running it needs no further allocation.
+	LoadedModels []string `json:"loaded_models,omitempty"`
 }
 
 // GPU describes one detected GPU.

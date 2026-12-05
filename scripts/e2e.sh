@@ -32,3 +32,11 @@ text="$(echo "$out" | sed -n 's/^data: //p' | grep -v DONE | python3 -c '
 import json,sys
 print("".join((json.loads(l)["choices"][0]["delta"].get("content") or "") for l in sys.stdin if l.strip() and json.loads(l).get("choices")))')"
 ok "OpenAI-compatible stream: \"$text\""
+
+echo "== phone as a worker (app worker code; llama-server stands in for llama.rn)"
+if [ -n "${LIVE_LLAMA_URL:-}" ]; then
+  (cd apps/mobile && LIVE_COORDINATOR_URL="$URL" LIVE_LLAMA_URL="$LIVE_LLAMA_URL" LIVE_MODEL="$MODEL" \
+    npx jest __tests__/liveMobileWorker.test.ts 2>&1 | grep -E 'worker_kind|Tests:|✓|✕|●' | cut -c1-200)
+else
+  warn "skipped: set LIVE_LLAMA_URL to a llama-server serving $MODEL (make phone-runtime)"
+fi

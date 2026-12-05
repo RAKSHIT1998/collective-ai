@@ -18,14 +18,16 @@ func TestNeverRoutesToIneligibleWorker(t *testing.T) {
 		mut  func(*Candidate)
 		want RejectReason
 	}{
-		"low memory":     {func(c *Candidate) { c.RAMFreeMB = 1000 }, RejMemory},
-		"hot":            {func(c *Candidate) { c.ThermalState = "serious" }, RejThermal},
-		"critical":       {func(c *Candidate) { c.ThermalState = "critical" }, RejThermal},
-		"full":           {func(c *Candidate) { c.ActiveJobs = 2 }, RejCapacity},
-		"stale":          {func(c *Candidate) { c.HeartbeatAge = time.Minute }, RejStale},
-		"excluded":       {func(c *Candidate) { c.WorkerID = "x" }, RejExcluded},
-		"unreliable":     {func(c *Candidate) { c.JobsCompleted = 0; c.JobsFailed = 10 }, RejUnreliable},
-		"vram satisfies": {func(c *Candidate) { c.RAMFreeMB = 100; c.HasGPU = true; c.VRAMFreeMB = 6000 }, OK},
+		"low memory":       {func(c *Candidate) { c.RAMFreeMB = 1000 }, RejMemory},
+		"hot":              {func(c *Candidate) { c.ThermalState = "serious" }, RejThermal},
+		"critical":         {func(c *Candidate) { c.ThermalState = "critical" }, RejThermal},
+		"full":             {func(c *Candidate) { c.ActiveJobs = 2 }, RejCapacity},
+		"stale":            {func(c *Candidate) { c.HeartbeatAge = time.Minute }, RejStale},
+		"excluded":         {func(c *Candidate) { c.WorkerID = "x" }, RejExcluded},
+		"unreliable":       {func(c *Candidate) { c.JobsCompleted = 0; c.JobsFailed = 10 }, RejUnreliable},
+		"vram satisfies":   {func(c *Candidate) { c.RAMFreeMB = 100; c.HasGPU = true; c.VRAMFreeMB = 6000 }, OK},
+		"resident model":   {func(c *Candidate) { c.RAMFreeMB = 0; c.ModelResident = true }, OK},
+		"resident but hot": {func(c *Candidate) { c.RAMFreeMB = 0; c.ModelResident = true; c.ThermalState = "serious" }, RejThermal},
 	}
 	for name, tc := range cases {
 		c := base("w")

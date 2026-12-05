@@ -37,10 +37,18 @@ matches the signed catalogue are recorded as servable. Throughput, time to
 first token and reliability are **measured by the coordinator** from completed
 jobs, not self-reported.
 
+Phones can't measure free memory reliably, so a `mobile` worker reports
+`ram_free_mb: 0` and lists the models already resident in its runtime in
+`hardware.loaded_models`. A resident model satisfies the memory filter (running
+it needs no new allocation); every other filter still applies. The phone
+client (`apps/mobile/src/core/mobileWorker.ts`) speaks exactly this protocol;
+its signatures are tested against vectors produced by `network/protocol`.
+
 ## Scheduling
 
 Hard filters: not excluded for this job, fresh heartbeat, thermal not
-serious/critical, free capacity, enough memory for the model, reliability ≥
+serious/critical, free capacity, enough memory for the model (or the model
+already resident), reliability ≥
 0.25. Then tiering (mobile before GPU only when mobile workers exist and
 `SCHEDULER_PREFER_MOBILE`), then a score: reliability 0.35, measured
 performance 0.30, load 0.20, region 0.10, freshness 0.05. Reliability is

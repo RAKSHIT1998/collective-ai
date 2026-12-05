@@ -53,6 +53,39 @@ export async function generate(messages: ChatMessage[], onToken: (t: string) => 
   }
 }
 
+/**
+ * Generation for the phone worker: honours the job's parameters and an abort
+ * signal (coordinator cancel, or the phone becoming ineligible).
+ */
+export async function generateForWorker(
+  slug: string,
+  messages: ChatMessage[],
+  params: { max_tokens: number; temperature?: number; top_p?: number; stop?: string[]; seed?: number },
+  onToken: (t: string) => void,
+  signal: AbortSignal,
+): Promise<{ finishReason: string; promptTokens: number; completionTokens: number }> {
+  if (!ctx || loadedSlug !== slug) throw new Error('The contributed model is not loaded.');
+  if (busy) throw new Error('The local model is busy with your own chat.');
+  busy = true;
+  const onAbort = () => { void ctx?.stopCompletion(); };
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await ctx.completion({
+      messages, n_predict: params.max_tokens, temperature: params.temperature ?? 0.7, top_p: params.top_p ?? 0.95,
+      stop: params.stop, seed: params.seed,
+    }, (d) => { if (d.token && !signal.aborted) onToken(d.token); });
+    if (signal.aborted) throw new Error('aborted');
+    return {
+      finishReason: res.stopped_limit ? 'length' : 'stop',
+      promptTokens: res.tokens_evaluated,
+      completionTokens: res.tokens_predicted,
+    };
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    busy = false;
+  }
+}
+
 export async function stop(): Promise<void> {
   if (ctx && busy) await ctx.stopCompletion();
 }

@@ -6,7 +6,8 @@ on top of the same network.
 
 - **apps/mobile** — Expo / React Native app: on-device models (llama.rn),
   shared inference with explicit consent, honest "where did this run" labels,
-  resumable streams.
+  resumable streams, and foreground-only phone contribution (charging + Wi-Fi
+  by default).
 - **apps/web** — Next.js console: developer portal and network admin.
 - **backend** — Go coordinator: auth, devices, workers, models, scheduler,
   inference jobs, credits ledger, metering, admin, audit.
@@ -43,6 +44,9 @@ make worker-llama                          # build llama-server once
 eval "$(make -s worker-token EMAIL=you@example.com)"
 make worker-run                            # downloads + verifies the model
 make e2e
+# optional: also test the phone-worker code (llama-server stands in for llama.rn)
+make phone-runtime &                       # serves the verified model on :8091
+LIVE_LLAMA_URL=http://127.0.0.1:8091 make e2e
 ```
 
 Mobile: `cp apps/mobile/.env.example apps/mobile/.env`, set the coordinator

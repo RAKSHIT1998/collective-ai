@@ -20,6 +20,7 @@ type Candidate struct {
 	Kind           string // gpu_server | mobile | desktop
 	Region         string
 	RAMFreeMB      int
+	ModelResident  bool // the requested model is already loaded in the worker's runtime
 	VRAMFreeMB     int
 	HasGPU         bool
 	ThermalState   string
@@ -82,7 +83,7 @@ func Eligible(c Candidate, req Requirement, heartbeatTTL time.Duration) RejectRe
 	if c.HasGPU && c.VRAMFreeMB > mem {
 		mem = c.VRAMFreeMB
 	}
-	if mem < req.RequiredRAMMB {
+	if mem < req.RequiredRAMMB && !c.ModelResident {
 		return RejMemory
 	}
 	if Reliability(c) < MinReliability {

@@ -1,13 +1,17 @@
 // Contribute: enroll your own GPU/CPU server as a worker and see its real,
-// coordinator-measured stats. Phone contribution is not implemented yet and
-// this screen says so rather than showing a toggle that does nothing.
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+// coordinator-measured stats, or let this phone answer requests while the
+// screen is open (foreground only, charging + Wi-Fi by default).
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState, RefreshControl, ScrollView, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../core/api';
+import type { MobileWorker, WorkerIdentity, WorkerStats } from '../core/mobileWorker';
+import { ContributionLimits, defaultLimits } from '../core/contributionGate';
+import { enrollPhone, forgetIdentity, startPhoneWorker, storedIdentity } from '../native/phoneWorker';
+import { installed } from '../native/modelStore';
 import { useApp } from '../state/AppState';
-import { Badge, Button, Card, EmptyState, ErrorBanner, SectionTitle } from '../ui/components';
+import { Badge, Button, Card, EmptyState, ErrorBanner, SectionTitle, Segmented, ToggleRow } from '../ui/components';
 import { radius, space, type, useTheme } from '../ui/theme';
 
 interface Worker {
@@ -25,6 +29,55 @@ export function Contribute() {
   const [token, setToken] = useState<{ token: string; expires_at: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [phoneId, setPhoneId] = useState<WorkerIdentity | null>(null);
+  const [limits, setLimits] = useState<ContributionLimits>(defaultLimits);
+  const [phoneModel, setPhoneModel] = useState<string | null>(null);
+  const [phoneStats, setPhoneStats] = useState<WorkerStats | null>(null);
+  const workerRef = useRef<MobileWorker | null>(null);
+  const limitsRef = useRef(limits);
+  limitsRef.current = limits;
+
+  useEffect(() => { void storedIdentity(app.api.baseUrl).then(setPhoneId); }, [app.api.baseUrl]);
+  const stopPhone = useCallback(async () => {
+    const w = workerRef.current;
+    workerRef.current = null;
+    if (w) await w.stop();
+  }, []);
+  // Foreground only: leaving the app stops contributing; nothing runs in the background.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => { if (st !== 'active') void stopPhone(); });
+    return () => { sub.remove(); void stopPhone(); };
+  }, [stopPhone]);
+  const installedModels = app.models.filter((m) => installed(m.id));
+  const chosenModel = phoneModel ?? installedModels[0]?.id ?? null;
+
+  // Recording consent is required before any worker (server or phone) can be enrolled.
+  const withConsent = (fn: () => Promise<void>) => async () => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'contribution_consent_required') {
+        Alert.alert(
+          'Contribute compute?',
+          'Your device will process other people’s requests, so it will see their prompts and answers. You agree not to log or retain them. Electricity and hardware wear are your cost; you earn credits for completed work. You can revoke a worker at any time.',
+          [{ text: 'Cancel', style: 'cancel' }, { text: 'I agree', onPress: async () => {
+            try {
+              const { current_policy_version } = await app.api.consents();
+              await app.api.recordConsent('compute_contribution', true, current_policy_version);
+              await fn();
+            } catch (e2) {
+              setErr(e2 instanceof ApiError ? e2.message : (e2 as Error).message);
+            }
+          } }],
+        );
+      } else {
+        setErr(e instanceof ApiError ? e.message : (e as Error).message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const load = useCallback(async () => {
     if (!app.user) return;
@@ -86,6 +139,20 @@ export function Contribute() {
           <Text style={[type.caption, { color: c.textFaint, marginTop: space.sm }]}>
             {w.last_heartbeat_at ? `Last heartbeat ${new Date(w.last_heartbeat_at).toLocaleString()}` : 'Never connected'} · measured by the coordinator
           </Text>
+          {w.status !== 'revoked' ? (
+            <Button title="Revoke" variant="danger" style={{ marginTop: space.sm, alignSelf: 'flex-start', minHeight: 32 }} onPress={() => Alert.alert(
+              `Revoke ${w.name}?`, 'It can no longer receive work or report results. A job it is running is reassigned when its lease runs out. Earned credits stay yours.',
+              [{ text: 'Cancel', style: 'cancel' }, { text: 'Revoke', style: 'destructive', onPress: async () => {
+                try {
+                  await app.api.revokeWorker(w.id);
+                  if (phoneId?.workerId === w.id) { await stopPhone(); await forgetIdentity(); setPhoneId(null); setPhoneStats(null); }
+                  await load();
+                } catch (e) {
+                  setErr(e instanceof ApiError ? e.message : 'Could not revoke the worker.');
+                }
+              } }],
+            )} />
+          ) : null}
         </Card>
       ))}
 
@@ -103,42 +170,73 @@ export function Contribute() {
             <Button title="Copy command" variant="secondary" style={{ marginTop: space.md }} onPress={async () => { await Clipboard.setStringAsync(cmd); app.toast('Copied'); }} />
           </>
         ) : (
-          <Button title="Create enrollment token" loading={busy} onPress={async () => {
-            const create = async () => {
-              setBusy(true);
-              try {
-                setToken(await app.api.enrollmentToken('mobile-app'));
-              } catch (e) {
-                if (e instanceof ApiError && e.code === 'contribution_consent_required') return askConsent();
-                setErr(e instanceof ApiError ? e.message : 'Could not create a token.');
-              } finally {
-                setBusy(false);
-              }
-            };
-            const askConsent = () => Alert.alert(
-              'Contribute compute?',
-              'Your server will process other people’s requests, so it will see their prompts and answers. You agree not to log or retain them. Electricity and hardware wear are your cost; you earn credits for completed work. You can revoke a worker at any time.',
-              [{ text: 'Cancel', style: 'cancel' }, { text: 'I agree', onPress: async () => {
-                try {
-                  const { current_policy_version } = await app.api.consents();
-                  await app.api.recordConsent('compute_contribution', true, current_policy_version);
-                  await create();
-                } catch (e) {
-                  setErr(e instanceof ApiError ? e.message : 'Could not record consent.');
-                }
-              } }],
-            );
-            await create();
-          }} />
+          <Button title="Create enrollment token" loading={busy} onPress={withConsent(async () => { setToken(await app.api.enrollmentToken('mobile-app')); })} />
         )}
       </Card>
 
       <SectionTitle>This phone</SectionTitle>
       <Card>
-        <Badge label="NOT AVAILABLE YET" tone="warning" />
-        <Text style={[type.small, { color: c.textMuted, marginTop: space.sm }]}>
-          Using this phone as a worker isn’t built yet. When it is, it will be off by default, run only while charging on Wi-Fi within the limits you set, and stop when the phone gets warm. Nothing runs in the background today.
+        <View style={{ flexDirection: 'row', gap: 6, marginBottom: space.sm }}>
+          <Badge label={phoneStats?.state === 'working' ? 'ANSWERING' : phoneStats && phoneStats.state !== 'stopped' ? phoneStats.state.toUpperCase() : phoneId ? 'ENROLLED' : 'OFF'}
+            tone={phoneStats?.state === 'working' || phoneStats?.state === 'idle' ? 'success' : phoneStats?.state === 'error' ? 'warning' : 'neutral'} />
+          <Badge label="FOREGROUND ONLY" tone="neutral" />
+        </View>
+        <Text style={[type.small, { color: c.textMuted }]}>
+          While this screen is open and the conditions below hold, this phone answers shared requests with a model you have downloaded and verified. It stops as soon as you leave the app, unplug, leave Wi-Fi or the battery drops; an interrupted answer is handed to another worker. Nothing runs in the background.
         </Text>
+        {!phoneId ? (
+          <Button title="Enroll this phone" style={{ marginTop: space.md }} loading={busy} onPress={withConsent(async () => {
+            const { token: t } = await app.api.enrollmentToken('this-phone');
+            setPhoneId(await enrollPhone(app.api.baseUrl, t, app.device?.model ?? 'My phone'));
+            app.toast('Phone enrolled');
+            await load();
+          })} />
+        ) : (
+          <>
+            <ToggleRow title="Only while charging" value={limits.requireCharging} onChange={(v) => setLimits({ ...limits, requireCharging: v })} />
+            <ToggleRow title="Only on Wi-Fi" value={limits.requireWifi} onChange={(v) => setLimits({ ...limits, requireWifi: v })} />
+            <Text style={[type.caption, { color: c.textMuted, marginTop: space.sm, marginBottom: 6 }]}>Minimum battery</Text>
+            <Segmented options={[{ value: '30', label: '30%' }, { value: '50', label: '50%' }, { value: '80', label: '80%' }]}
+              value={String(limits.minBatteryPct)} onChange={(v) => setLimits({ ...limits, minBatteryPct: Number(v) })} />
+            <Text style={[type.caption, { color: c.textMuted, marginTop: space.md, marginBottom: 6 }]}>Model to serve</Text>
+            {installedModels.length ? (
+              <Segmented options={installedModels.slice(0, 3).map((m) => ({ value: m.id, label: m.name.split(' ').slice(0, 2).join(' ') }))}
+                value={chosenModel ?? ''} onChange={setPhoneModel} />
+            ) : <Text style={[type.small, { color: c.textMuted }]}>Download a model in the Models tab first.</Text>}
+            {phoneStats && phoneStats.state !== 'stopped' ? (
+              <>
+                <Text style={[type.small, { color: c.text, marginTop: space.md }]}>{phoneStats.detail}</Text>
+                <Text style={[type.caption, { color: c.textFaint, marginTop: 2 }]}>This session: {phoneStats.jobsCompleted} answered · {phoneStats.jobsFailed} handed back · {phoneStats.tokensGenerated} tokens</Text>
+                <Button title="Stop contributing" variant="secondary" style={{ marginTop: space.md }} onPress={async () => { await stopPhone(); setPhoneStats(null); void load(); }} />
+              </>
+            ) : (
+              <Button title="Contribute now" style={{ marginTop: space.md }} disabled={!chosenModel} loading={busy} onPress={async () => {
+                if (!chosenModel || !phoneId) return;
+                setBusy(true);
+                try {
+                  workerRef.current = await startPhoneWorker({ identity: phoneId, modelSlug: chosenModel, limits: () => limitsRef.current, onStats: setPhoneStats });
+                } catch (e) {
+                  setErr((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }} />
+            )}
+            <Button title="Remove this phone as a worker" variant="danger" style={{ marginTop: space.sm }} onPress={async () => {
+              await stopPhone();
+              try {
+                await app.api.revokeWorker(phoneId.workerId);
+              } catch (e) {
+                if (!(e instanceof ApiError && e.status === 404)) return setErr(e instanceof ApiError ? e.message : 'Could not revoke the worker.');
+              }
+              await forgetIdentity();
+              setPhoneId(null);
+              setPhoneStats(null);
+              app.toast('Phone removed as a worker');
+              void load();
+            }} />
+          </>
+        )}
       </Card>
     </ScrollView>
   );

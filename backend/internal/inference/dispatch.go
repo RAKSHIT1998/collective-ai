@@ -81,7 +81,7 @@ func (s *Service) AssignPending(ctx context.Context) (int, error) {
 				notifyJobs = append(notifyJobs, q.ID)
 				continue
 			}
-			cands, err := s.candidates(ctx, tx, q.ModelID)
+			cands, err := s.candidates(ctx, tx, q.ModelID, q.ModelSlug)
 			if err != nil {
 				return err
 			}
@@ -114,7 +114,7 @@ func (s *Service) AssignPending(ctx context.Context) (int, error) {
 
 // candidates loads workers that are active, recently seen, accepting and have
 // the model hash-verified, with their current load.
-func (s *Service) candidates(ctx context.Context, tx pgx.Tx, modelID string) ([]scheduler.Candidate, error) {
+func (s *Service) candidates(ctx context.Context, tx pgx.Tx, modelID, modelSlug string) ([]scheduler.Candidate, error) {
 	rows, err := tx.Query(ctx, `SELECT w.id, w.kind, w.region, w.hardware, w.thermal_state, w.max_concurrency,
 		(SELECT count(*) FROM inference_jobs j WHERE j.assigned_worker_id=w.id AND j.status IN ('ASSIGNED','ACCEPTED','RUNNING')),
 		w.observed_tps, w.observed_ttft_ms, w.jobs_completed, w.jobs_failed, w.leases_expired,
@@ -134,6 +134,11 @@ func (s *Service) candidates(ctx context.Context, tx pgx.Tx, modelID string) ([]
 		var h protocol.WorkerHardware
 		_ = json.Unmarshal(hw, &h)
 		c.RAMFreeMB = h.RAMFreeMB
+		for _, m := range h.LoadedModels {
+			if m == modelSlug {
+				c.ModelResident = true
+			}
+		}
 		for _, g := range h.GPUs {
 			c.HasGPU = true
 			c.VRAMFreeMB = max(c.VRAMFreeMB, g.VRAMFreeMB)

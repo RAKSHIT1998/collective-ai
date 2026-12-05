@@ -254,6 +254,7 @@ export class ApiClient {
     this.request<{ id: string }>('POST', '/v1/devices', d);
   devices = () => this.request<{ data: any[] }>('GET', '/v1/devices');
   revokeDevice = (id: string) => this.request<void>('DELETE', `/v1/devices/${id}`);
+  revokeWorker = (id: string) => this.request<void>('DELETE', `/v1/workers/${id}`);
   myWorkers = () => this.request<{ data: any[] }>('GET', '/v1/workers');
   enrollmentToken = (label: string) => this.request<{ token: string; expires_at: string }>('POST', '/v1/workers/enrollment-tokens', { label });
 
