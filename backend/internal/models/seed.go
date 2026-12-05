@@ -35,6 +35,27 @@ var Seed = []SeedModel{
 		Repo:   "Qwen/Qwen2.5-0.5B-Instruct-GGUF", Rev: "9217f5db79a29953eb74d5343926648285ec7e67", File: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
 		Ctx: 32768, RAMMB: 900, Status: "approved", PriceIn: 20_000, PriceOut: 40_000,
 	},
+	// Q4_0 builds: the quantization llama.cpp's OpenCL backend accelerates on
+	// Adreno phone GPUs (Q4_K_M mostly falls back to the CPU there). Apple
+	// Metal accelerates every quantization listed here.
+	{
+		Slug: "qwen2.5-0.5b-instruct-q4_0", Name: "Qwen2.5 0.5B Instruct (GPU)", Publisher: "Qwen",
+		Description: "Q4_0 build of Qwen2.5 0.5B for phone GPUs (Adreno via OpenCL, Apple via Metal). Recommended for contributing a phone.",
+		License:     "apache-2.0", LicenseURL: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/LICENSE", CommercialUse: true,
+		Params: 494_000_000, Quant: "Q4_0", Size: 428730208,
+		SHA256: "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
+		Repo:   "Qwen/Qwen2.5-0.5B-Instruct-GGUF", Rev: "9217f5db79a29953eb74d5343926648285ec7e67", File: "qwen2.5-0.5b-instruct-q4_0.gguf",
+		Ctx: 32768, RAMMB: 850, Status: "approved", PriceIn: 20_000, PriceOut: 40_000,
+	},
+	{
+		Slug: "qwen2.5-1.5b-instruct-q4_0", Name: "Qwen2.5 1.5B Instruct (GPU)", Publisher: "Qwen",
+		Description: "Q4_0 build of Qwen2.5 1.5B for phones with a recent GPU and 6 GB+ RAM.",
+		License:     "apache-2.0", LicenseURL: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct/blob/main/LICENSE", CommercialUse: true,
+		Params: 1_540_000_000, Quant: "Q4_0", Size: 1066227232,
+		SHA256: "dcd819ff094852c38faba6873d8ff0c9d51eadb2844539e52042ae5d647bbfdb",
+		Repo:   "Qwen/Qwen2.5-1.5B-Instruct-GGUF", Rev: "91cad51170dc346986eccefdc2dd33a9da36ead9", File: "qwen2.5-1.5b-instruct-q4_0.gguf",
+		Ctx: 32768, RAMMB: 1650, Status: "approved", PriceIn: 50_000, PriceOut: 100_000,
+	},
 	{
 		Slug: "llama-3.2-1b-instruct-q4_k_m", Name: "Llama 3.2 1B Instruct", Publisher: "Meta (GGUF by bartowski)",
 		Description: "Small Llama model for on-device assistants. Llama 3.2 Community License: acceptable-use policy and attribution requirements apply.",

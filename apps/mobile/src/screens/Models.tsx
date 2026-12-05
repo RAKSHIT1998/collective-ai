@@ -1,10 +1,11 @@
 // Model library: only coordinator-listed models with signed manifests.
 // Installed state is read from disk (verified marker + size check).
 import React from 'react';
-import { Alert, FlatList, Text, View } from 'react-native';
+import { Alert, FlatList, Platform, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Model } from '../core/api';
 import { fitsInMemory } from '../core/routing';
+import { gpuReadyQuant } from '../core/acceleration';
 import { useApp } from '../state/AppState';
 import { cancelDownload, notifyInstalledChanged, startDownload, useDownloads } from '../state/downloads';
 import * as modelStore from '../native/modelStore';
@@ -42,6 +43,7 @@ export function Models() {
           <Badge label={m.license} tone={m.commercial_use ? 'neutral' : 'warning'} />
           <Badge label={`Needs ~${(m.required_ram_mb / 1024).toFixed(1)} GB RAM`} tone={fits ? 'neutral' : 'danger'} />
           {m.online_workers > 0 ? <Badge label={`${m.online_workers} shared worker${m.online_workers === 1 ? '' : 's'}`} tone="violet" /> : <Badge label="No shared workers" />}
+          {gpuReadyQuant(Platform.OS, m.quantization) ? <Badge label="Runs on phone GPU" tone="accent" /> : null}
           {inst ? <Badge label="Verified on device" tone="success" /> : null}
           {!approved ? <Badge label={m.status === 'pending' ? 'License review pending' : m.status} tone="warning" /> : null}
         </View>

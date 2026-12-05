@@ -21,6 +21,8 @@ const hardware = { os: 'android', arch: 'arm64', cpu_model: 'test-harness', cpu_
 function llamaServerRuntime(slug: string, sha: string, delayMs = 0): WorkerRuntime {
   return {
     modelSlug: slug, modelSha256: sha,
+    // llama-server here runs on the CPU, so that is what the phone reports.
+    accelerators: () => ['cpu'],
     async generate(messages, params, onText, signal) {
       const res = await fetch(`${LLAMA}/v1/chat/completions`, {
         method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
@@ -130,6 +132,28 @@ live('phone as a worker (mobile worker code → coordinator → requester)', () 
     expect(j.status).not.toMatch(/FAILED|CANCELLED|EXPIRED/);
     expect(j.error).toBeNull();
     await api.cancelJob(job.id).catch(() => undefined); // release the hold if still running
+  });
+
+  // Only with SCHEDULER_MOBILE_ONLY=true on the coordinator and a server worker online.
+  (process.env.LIVE_MOBILE_ONLY === '1' ? it : it.skip)('on a phones-only network, jobs wait for a phone instead of using a server', async () => {
+    const api = await requester();
+    const net = await api.networkStatus();
+    expect(net.gpu_workers).toBeGreaterThan(0); // a server is online and could take it
+    const job = await api.submitJob({ model: MODEL, idempotencyKey: newIdempotencyKey(), max_tokens: 32, temperature: 0,
+      messages: [{ role: 'user', content: 'Name two planets.' }] });
+    await new Promise((r) => setTimeout(r, 4000));
+    const waiting = await api.job(job.id);
+    expect(waiting.status).toBe('QUEUED');
+    const { owner, identity } = await enroll(async () => ({ ok: true }));
+    const final = await followJob({ api, transport: fetchTransport, jobId: job.id, signal: new AbortController().signal, onUpdate: () => undefined });
+    const done = await api.job(job.id);
+    const mine = (await owner.myWorkers()).data as Array<{ id: string; hardware?: { accelerators?: string[] } }>;
+    // eslint-disable-next-line no-console
+    console.log(JSON.stringify({ mobile_only: { status_without_phone: waiting.status, final: final.status, text: final.text, worker_kind: done.source?.worker_kind, accelerators: mine[0]?.hardware?.accelerators } }));
+    expect(final.status).toBe('COMPLETED');
+    expect(done.source?.worker_kind).toBe('mobile');
+    expect(mine[0].id).toBe(identity.workerId);
+    expect(mine[0].hardware?.accelerators).toEqual(['cpu']);
   });
 
   it('stops when its owner revokes it', async () => {

@@ -18,6 +18,7 @@ interface Worker {
   id: string; owner_user_id: string; kind: string; name: string; region: string; status: string; online: boolean; accepting: boolean;
   max_concurrency: number; active_jobs: number; thermal_state: string; last_heartbeat_at: string | null; jobs_completed: number; jobs_failed: number;
   leases_expired: number; observed_tokens_per_sec: number; observed_ttft_ms: number; reliability: number; models: string[]; credits_earned: number;
+  hardware?: { runtime?: string; accelerators?: string[] | null } | null;
 }
 interface Job { id: string; status: string; model: string; user_id: string; worker_id: string | null; attempts: number; prompt_tokens: number; completion_tokens: number; credits_charged: number; error: string | null; created_at: string; duration_ms: number }
 interface Model { id: string; name: string; publisher: string; license: string; status: string; size_bytes: number; price_input_per_mtok: number; price_output_per_mtok: number; online_workers: number; commercial_use: boolean }
@@ -90,7 +91,7 @@ function WorkersTab() {
           <tbody>
             {(w.data?.data ?? []).map((x) => (
               <tr key={x.id}>
-                <td><strong>{x.name}</strong><div className="faint mono">{short(x.id)} · {x.kind}{x.region ? ` · ${x.region}` : ''}</div><div className="faint">{x.models.join(', ')}</div></td>
+                <td><strong>{x.name}</strong><div className="faint mono">{short(x.id)} · {x.kind}{x.region ? ` · ${x.region}` : ''}{x.hardware?.accelerators?.length ? ` · ${x.hardware.accelerators.join('/')}` : ''}</div><div className="faint">{x.models.join(', ')}</div></td>
                 <td><Status value={x.status} /> {x.online ? <span className="badge ok">online</span> : <span className="badge muted">offline</span>}</td>
                 <td>{x.active_jobs}/{x.max_concurrency}</td>
                 <td><Status value={x.thermal_state || 'unknown'} /></td>

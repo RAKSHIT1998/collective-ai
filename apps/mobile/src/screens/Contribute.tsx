@@ -2,12 +2,14 @@
 // coordinator-measured stats, or let this phone answer requests while the
 // screen is open (foreground only, charging + Wi-Fi by default).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, AppState, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../core/api';
 import type { MobileWorker, WorkerIdentity, WorkerStats } from '../core/mobileWorker';
 import { ContributionLimits, defaultLimits } from '../core/contributionGate';
+import { accelerationLabel, gpuReadyQuant } from '../core/acceleration';
+import { acceleration } from '../native/localLlm';
 import { enrollPhone, forgetIdentity, startPhoneWorker, storedIdentity } from '../native/phoneWorker';
 import { installed } from '../native/modelStore';
 import { useApp } from '../state/AppState';
@@ -48,7 +50,10 @@ export function Contribute() {
     const sub = AppState.addEventListener('change', (st) => { if (st !== 'active') void stopPhone(); });
     return () => { sub.remove(); void stopPhone(); };
   }, [stopPhone]);
-  const installedModels = app.models.filter((m) => installed(m.id));
+  // GPU-ready models first: on Android only Q4_0/Q6_K run on the phone GPU.
+  const installedModels = app.models.filter((m) => installed(m.id))
+    .sort((a, b) => Number(gpuReadyQuant(Platform.OS, b.quantization)) - Number(gpuReadyQuant(Platform.OS, a.quantization)));
+  const chosenInfo = (id: string | null) => app.models.find((m) => m.id === id);
   const chosenModel = phoneModel ?? installedModels[0]?.id ?? null;
 
   // Recording consent is required before any worker (server or phone) can be enrolled.
@@ -200,13 +205,19 @@ export function Contribute() {
               value={String(limits.minBatteryPct)} onChange={(v) => setLimits({ ...limits, minBatteryPct: Number(v) })} />
             <Text style={[type.caption, { color: c.textMuted, marginTop: space.md, marginBottom: 6 }]}>Model to serve</Text>
             {installedModels.length ? (
-              <Segmented options={installedModels.slice(0, 3).map((m) => ({ value: m.id, label: m.name.split(' ').slice(0, 2).join(' ') }))}
-                value={chosenModel ?? ''} onChange={setPhoneModel} />
-            ) : <Text style={[type.small, { color: c.textMuted }]}>Download a model in the Models tab first.</Text>}
+              <>
+                <Segmented options={installedModels.slice(0, 3).map((m) => ({ value: m.id, label: `${m.name.split(' ').slice(0, 2).join(' ')}${gpuReadyQuant(Platform.OS, m.quantization) ? ' · GPU' : ''}` }))}
+                  value={chosenModel ?? ''} onChange={setPhoneModel} />
+                {chosenModel && !gpuReadyQuant(Platform.OS, chosenInfo(chosenModel)?.quantization ?? '') ? (
+                  <Text style={[type.caption, { color: c.textMuted, marginTop: 6 }]}>This model runs mostly on the CPU here. For the phone GPU, download a model marked "(GPU)" (Q4_0) in the Models tab.</Text>
+                ) : null}
+              </>
+            ) : <Text style={[type.small, { color: c.textMuted }]}>Download a model in the Models tab first. Models marked "(GPU)" run on the phone's GPU.</Text>}
             {phoneStats && phoneStats.state !== 'stopped' ? (
               <>
                 <Text style={[type.small, { color: c.text, marginTop: space.md }]}>{phoneStats.detail}</Text>
                 <Text style={[type.caption, { color: c.textFaint, marginTop: 2 }]}>This session: {phoneStats.jobsCompleted} answered · {phoneStats.jobsFailed} handed back · {phoneStats.tokensGenerated} tokens</Text>
+                <Text style={[type.caption, { color: c.textFaint, marginTop: 2 }]}>Runs on: {accelerationLabel(acceleration())}{phoneStats.lastTokensPerSecond ? ` · last answer ${phoneStats.lastTokensPerSecond.toFixed(1)} tok/s` : ''}</Text>
                 <Button title="Stop contributing" variant="secondary" style={{ marginTop: space.md }} onPress={async () => { await stopPhone(); setPhoneStats(null); void load(); }} />
               </>
             ) : (

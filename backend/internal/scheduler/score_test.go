@@ -91,3 +91,25 @@ func TestReliabilitySmoothing(t *testing.T) {
 		t.Fatalf("new worker reliability = %v", r)
 	}
 }
+
+// On a phones-only network a server is never chosen, and a faster GPU phone
+// (higher measured throughput) outranks a CPU-bound one.
+func TestMobileOnlyNetworkAndMeasuredGPUSpeed(t *testing.T) {
+	server := base("server")
+	server.ObservedTPS = 200
+	gpuPhone := base("phone-gpu")
+	gpuPhone.Kind, gpuPhone.MaxConcurrency, gpuPhone.RAMFreeMB, gpuPhone.ModelResident, gpuPhone.ObservedTPS = "mobile", 1, 0, true, 40
+	cpuPhone := gpuPhone
+	cpuPhone.WorkerID, cpuPhone.ObservedTPS = "phone-cpu", 12
+	req := Requirement{RequiredRAMMB: 900, MobileOnly: true}
+	ranked, rejected := Rank([]Candidate{server, cpuPhone, gpuPhone}, req, DefaultWeights, true, ttl)
+	if rejected["server"] != RejNotMobile {
+		t.Fatalf("server not excluded on a mobile-only network: %v", rejected)
+	}
+	if len(ranked) != 2 || ranked[0].WorkerID != "phone-gpu" {
+		t.Fatalf("got %+v, want the GPU phone first", ranked)
+	}
+	if ranked, _ := Rank([]Candidate{server}, req, DefaultWeights, true, ttl); len(ranked) != 0 {
+		t.Fatal("job must wait for a phone, not fall back to a server")
+	}
+}

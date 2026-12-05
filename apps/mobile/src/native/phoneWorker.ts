@@ -9,6 +9,7 @@ import * as Device from 'expo-device';
 import * as SecureStore from 'expo-secure-store';
 import { MobileWorker, MobileHardware, WorkerIdentity, WorkerStats, registerMobileWorker } from '../core/mobileWorker';
 import { ContributionLimits, evaluateGate } from '../core/contributionGate';
+import { acceleratorTags } from '../core/acceleration';
 import { snapshot } from './device';
 import * as localLlm from './localLlm';
 import { installed } from './modelStore';
@@ -59,6 +60,7 @@ export async function startPhoneWorker(opts: {
     identity: opts.identity, gate, random, hardware: hardware(), onStats: opts.onStats,
     runtime: {
       modelSlug: m.slug, modelSha256: m.sha256,
+      accelerators: () => acceleratorTags(Platform.OS, localLlm.acceleration()),
       generate: (messages, params, onText, signal) =>
         localLlm.generateForWorker(m.slug, messages as Parameters<typeof localLlm.generateForWorker>[1], params, onText, signal),
     },

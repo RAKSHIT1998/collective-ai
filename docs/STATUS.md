@@ -51,6 +51,8 @@ What is not verified:
 | Phone as a worker: protocol client (register, signed heartbeats, lease verification, streaming, cancel, complete/fail) | Verified | `liveMobileWorker.test.ts` runs the app's worker code against the live coordinator with a server worker also online: the phone tier is chosen, the answer streams to a requester, the phone's owner is credited; revocation stops it. llama-server with the same verified GGUF stands in for llama.rn |
 | Phone as a worker: eligibility gate (charging, Wi-Fi, battery, Low Power Mode, foreground) | Tested + verified | Unit tests for the gate; live test closes the gate mid-answer and the job is reassigned to the server worker without an error for the user |
 | Phone as a worker: on-device UI + llama.rn runtime | Implemented | Foreground-only "Contribute now" on the Contribute screen; typechecks and bundles; not run on a device |
+| Phone GPU acceleration (Metal on iPhone, OpenCL on Adreno 700+) with CPU fallback; Q4_0 "(GPU)" models | Implemented | GPU first, CPU if the GPU fails; accelerator shown in the app and admin console. Q4_0 models hash-checked and run in llama.cpp. GPU execution not run on a device (no phone or emulator). See `docs/mobile/phone-gpu.md` |
+| Phones-only network (`SCHEDULER_MOBILE_ONLY`) | Tested + verified | Scheduler unit test; live test with a server online: the job waited for a phone, then a phone served it; no attempts went to the server |
 | Subscription / ad-preference UI | Not started (by design) | Payments don't exist. The UI says no plan can be bought and no ads are shown |
 
 ## Product B — contributor system

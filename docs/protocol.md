@@ -50,7 +50,8 @@ Hard filters: not excluded for this job, fresh heartbeat, thermal not
 serious/critical, free capacity, enough memory for the model (or the model
 already resident), reliability ≥
 0.25. Then tiering (mobile before GPU only when mobile workers exist and
-`SCHEDULER_PREFER_MOBILE`), then a score: reliability 0.35, measured
+`SCHEDULER_PREFER_MOBILE`; with `SCHEDULER_MOBILE_ONLY=true` non-phone
+workers are excluded and jobs wait for a phone), then a score: reliability 0.35, measured
 performance 0.30, load 0.20, region 0.10, freshness 0.05. Reliability is
 Laplace-smoothed: (completed+1)/(completed+failed+expired+2). Assignment uses
 `FOR UPDATE SKIP LOCKED` plus an advisory lock so coordinators can scale out.

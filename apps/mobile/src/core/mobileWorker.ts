@@ -172,7 +172,9 @@ export interface WorkerRuntime {
   modelSlug: string;
   modelSha256: string;
   generate(messages: WorkerChatMessage[], params: GenerationParams, onText: (s: string) => void, signal: AbortSignal):
-    Promise<{ finishReason: string; promptTokens: number; completionTokens: number }>;
+    Promise<{ finishReason: string; promptTokens: number; completionTokens: number; tokensPerSecond?: number | null }>;
+  /** Accelerator tags for heartbeats (display only; see core/acceleration). */
+  accelerators?: () => string[];
 }
 
 export interface GateResult { ok: boolean; reason?: string }
@@ -186,6 +188,8 @@ export interface WorkerStats {
   jobsFailed: number;
   tokensGenerated: number;
   lastJobAt: number | null;
+  /** Generation speed of the last answer, as measured by the runtime. */
+  lastTokensPerSecond: number | null;
 }
 
 export interface MobileWorkerOptions {
@@ -210,7 +214,7 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
 export class MobileWorker {
   private client: SignedClient;
   private stopper = new AbortController();
-  private stats: WorkerStats = { state: 'starting', detail: '', jobsCompleted: 0, jobsFailed: 0, tokensGenerated: 0, lastJobAt: null };
+  private stats: WorkerStats = { state: 'starting', detail: '', jobsCompleted: 0, jobsFailed: 0, tokensGenerated: 0, lastJobAt: null, lastTokensPerSecond: null };
   private gate: GateResult = { ok: false, reason: 'not checked yet' };
   private busy = false;
   private loops: Promise<void>[] = [];
@@ -242,7 +246,7 @@ export class MobileWorker {
   private async heartbeat(accepting: boolean): Promise<void> {
     const r = this.o.runtime;
     await this.client.post('/v1/worker/heartbeat', {
-      hardware: { ...this.o.hardware, ram_free_mb: 0, gpus: [], runtime: 'llama.rn', runtime_build: '', accelerators: [], loaded_models: [r.modelSlug] },
+      hardware: { ...this.o.hardware, ram_free_mb: 0, gpus: [], runtime: 'llama.rn', runtime_build: '', accelerators: r.accelerators?.() ?? [], loaded_models: [r.modelSlug] },
       models: [{ slug: r.modelSlug, sha256: r.modelSha256 }],
       active_jobs: this.busy ? 1 : 0,
       thermal_state: this.o.thermalState?.() ?? 'unknown',
@@ -388,7 +392,7 @@ export class MobileWorker {
           fencing_token, finish_reason: result.finishReason, prompt_tokens: result.promptTokens,
           completion_tokens: result.completionTokens, runtime_ms: Date.now() - start,
         });
-        this.set({ jobsCompleted: this.stats.jobsCompleted + 1, lastJobAt: Date.now() });
+        this.set({ jobsCompleted: this.stats.jobsCompleted + 1, lastJobAt: Date.now(), lastTokensPerSecond: result.tokensPerSecond ?? this.stats.lastTokensPerSecond });
       }
     } catch {
       // The reaper reassigns the job when the lease expires.

@@ -33,7 +33,10 @@ OpenAI-compatible API on top of the same network.
    a lease, and streams the answer back. Every answer says where it ran.
 3. **Contributors earn credits.** Workers prove their identity with Ed25519
    signatures on every request; the credits ledger is zero-sum and audited.
-4. **Peer-to-peer discovery.** Coordinators publish signed records on a
+4. **Phone GPUs.** Phones run models on their GPU where they can (Metal on
+   iPhone, OpenCL on Adreno 700+ with the Q4_0 "(GPU)" models), falling back
+   to the CPU. `SCHEDULER_MOBILE_ONLY=true` runs the network on phones alone.
+5. **Peer-to-peer discovery.** Coordinators publish signed records on a
    private libp2p DHT, so workers and apps aren't tied to one fixed URL and
    survive the loss of a coordinator.
 
@@ -160,7 +163,7 @@ and `COLLECTIVE_BOOTSTRAP_PEERS` on workers.
 [OpenAI compatibility](docs/api/openai-compatibility.md) ·
 [Worker protocol](docs/protocol.md) · [Database](docs/database.md) ·
 [Security](docs/security/threat-model.md) ·
-[Mobile background](docs/mobile/background.md) ·
+[Mobile background](docs/mobile/background.md) · [Phone GPUs](docs/mobile/phone-gpu.md) ·
 [Operations](docs/operations.md) · [Simulation](docs/simulation.md) ·
 [P2P](docs/p2p.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
 

@@ -85,7 +85,7 @@ func (s *Service) AssignPending(ctx context.Context) (int, error) {
 			if err != nil {
 				return err
 			}
-			req := scheduler.Requirement{RequiredRAMMB: q.RequiredRAM, Excluded: map[string]bool{}}
+			req := scheduler.Requirement{RequiredRAMMB: q.RequiredRAM, Excluded: map[string]bool{}, MobileOnly: s.Cfg.MobileOnly}
 			for _, w := range q.Excluded {
 				req.Excluded[w] = true
 			}

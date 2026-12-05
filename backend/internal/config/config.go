@@ -27,6 +27,7 @@ type Config struct {
 	SignupGrantCredits int64
 	WorkerRewardBPS    int64 // share of a charge paid to the worker owner, in basis points
 	PreferMobile       bool
+	MobileOnly         bool
 	QueueTimeout       time.Duration
 	AssignTimeout      time.Duration
 	LeaseTTL           time.Duration
@@ -131,6 +132,7 @@ func Load() (*Config, error) {
 	}
 	c.RateLimitPerMinute = int(n)
 	c.PreferMobile = env("SCHEDULER_PREFER_MOBILE", "true") == "true"
+	c.MobileOnly = env("SCHEDULER_MOBILE_ONLY", "false") == "true"
 	c.TrustProxyHeaders = env("TRUST_PROXY_HEADERS", "false") == "true"
 	c.PublicURL = strings.TrimRight(os.Getenv("PUBLIC_URL"), "/")
 	c.Region = os.Getenv("COORDINATOR_REGION")

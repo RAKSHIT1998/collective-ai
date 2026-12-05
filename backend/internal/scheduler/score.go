@@ -39,6 +39,10 @@ type Requirement struct {
 	RequiredRAMMB int
 	Region        string
 	Excluded      map[string]bool
+	// MobileOnly restricts the network to phones (SCHEDULER_MOBILE_ONLY):
+	// with no eligible phone the job waits in the queue instead of falling
+	// back to a server.
+	MobileOnly bool
 }
 
 // Weights tune the score within a tier. They sum to 1.
@@ -64,12 +68,15 @@ const (
 	RejMemory      RejectReason = "insufficient_memory"
 	RejStale       RejectReason = "stale_heartbeat"
 	RejUnreliable  RejectReason = "reliability_below_floor"
+	RejNotMobile   RejectReason = "mobile_only_network"
 	MinReliability              = 0.25
 )
 
 // Eligible applies hard constraints.
 func Eligible(c Candidate, req Requirement, heartbeatTTL time.Duration) RejectReason {
 	switch {
+	case req.MobileOnly && c.Kind != "mobile":
+		return RejNotMobile
 	case req.Excluded[c.WorkerID]:
 		return RejExcluded
 	case c.HeartbeatAge > heartbeatTTL:

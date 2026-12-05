@@ -2,10 +2,15 @@
 // unloaded on memory pressure or when the user switches models.
 import { initLlama, releaseAllLlama, LlamaContext } from 'llama.rn';
 import type { ChatMessage } from '../core/api';
+import type { Acceleration } from '../core/acceleration';
 
 let ctx: LlamaContext | null = null;
 let loadedSlug: string | null = null;
 let busy = false;
+let accel: Acceleration | null = null;
+
+/** Which processor the loaded model runs on (null when nothing is loaded). */
+export const acceleration = (): Acceleration | null => accel;
 
 export interface LocalResult {
   text: string;
@@ -17,7 +22,15 @@ export interface LocalResult {
 export async function load(slug: string, path: string, onProgress?: (pct: number) => void): Promise<void> {
   if (loadedSlug === slug && ctx) return;
   await unload();
-  ctx = await initLlama({ model: path, n_ctx: 4096, n_gpu_layers: 99, use_mlock: false }, onProgress);
+  // Offload every layer to the GPU (Metal on iOS, OpenCL on Adreno). Some
+  // GPU drivers fail to initialise; then reload on the CPU rather than fail.
+  try {
+    ctx = await initLlama({ model: path, n_ctx: 4096, n_gpu_layers: 99, use_mlock: false }, onProgress);
+    accel = { gpu: ctx.gpu, devices: ctx.devices ?? [], reason: ctx.reasonNoGPU ?? '', fellBack: false };
+  } catch (gpuErr) {
+    ctx = await initLlama({ model: path, n_ctx: 4096, n_gpu_layers: 0, use_mlock: false }, onProgress);
+    accel = { gpu: false, devices: [], reason: `GPU failed to start: ${String((gpuErr as Error)?.message ?? gpuErr).slice(0, 120)}`, fellBack: true };
+  }
   loadedSlug = slug;
 }
 
@@ -26,6 +39,7 @@ export async function unload(): Promise<void> {
     await ctx.release();
     ctx = null;
     loadedSlug = null;
+    accel = null;
   }
 }
 
@@ -63,7 +77,7 @@ export async function generateForWorker(
   params: { max_tokens: number; temperature?: number; top_p?: number; stop?: string[]; seed?: number },
   onToken: (t: string) => void,
   signal: AbortSignal,
-): Promise<{ finishReason: string; promptTokens: number; completionTokens: number }> {
+): Promise<{ finishReason: string; promptTokens: number; completionTokens: number; tokensPerSecond: number | null }> {
   if (!ctx || loadedSlug !== slug) throw new Error('The contributed model is not loaded.');
   if (busy) throw new Error('The local model is busy with your own chat.');
   busy = true;
@@ -79,6 +93,7 @@ export async function generateForWorker(
       finishReason: res.stopped_limit ? 'length' : 'stop',
       promptTokens: res.tokens_evaluated,
       completionTokens: res.tokens_predicted,
+      tokensPerSecond: res.timings?.predicted_per_second ?? null,
     };
   } finally {
     signal.removeEventListener('abort', onAbort);
@@ -94,5 +109,6 @@ export async function stop(): Promise<void> {
 export async function releaseAll(): Promise<void> {
   ctx = null;
   loadedSlug = null;
+  accel = null;
   await releaseAllLlama();
 }
