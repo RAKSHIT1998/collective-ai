@@ -73,11 +73,13 @@ What is not verified:
 | Capability scheduler (filters, scoring, tiers) | Tested | Unit tests plus an integration test for hot-worker exclusion |
 | Resumable SSE | Verified | Live |
 | Credits: holds, zero-sum settlement, append-only ledger, self-dealing | Tested | Integration tests |
-| libp2p / QUIC / relays | Not started | ADR-002 explains why outbound HTTPS comes first |
+| Peer-to-peer coordinator discovery (libp2p DHT, signed records) | Verified | Live: two coordinators discovered each other; a worker that knew only coordinator A found B over the DHT, failed over when A was killed, and served a request submitted to B. See `docs/p2p.md` |
+| App: multi-coordinator directory + failover | Tested | Unit tests with Go-signed records; not run on a device |
+| Jobs over libp2p streams; NAT traversal across real networks | Not started / untested | Jobs still use HTTPS; relay and hole punching are enabled but untested |
 | Fleet simulation: 8 simulated phones, 2 coordinators, faults injected (`make sim`) | Verified (simulated devices) | 30/30 jobs completed with one coordinator killed mid-run, a phone vanishing, unplugging and flaky Wi-Fi; credits zero-sum. See `docs/simulation.md` |
 | Multiple coordinators (shared DB/Redis) | Verified | Killing one coordinator mid-run: clients failed over to the other (harness-side; the app has a single URL) |
 | Retry-safe output batches (byte offset) and declines not counted as attempts | Tested | Found by the simulation; integration test |
-| Full decentralisation (no single DB, signer or operator) | Not started | One PostgreSQL, one Redis, one signing key. See `docs/simulation.md` |
+| Full decentralisation (no single DB, signer or operator) | Not started | Discovery is now peer-to-peer, but there is still one PostgreSQL, one Redis and one signing key. See `docs/p2p.md` |
 | Mobile-first tiering with GPU fallback | Verified | Live: with a server and a phone worker online the phone got the job; when the phone dropped out, the server took it over |
 | Memory filter for phones (model resident) | Tested | Scheduler unit tests; exercised live by the phone worker |
 

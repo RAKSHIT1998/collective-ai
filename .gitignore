@@ -17,3 +17,4 @@ dump.rdb
 apps/web/next-env.d.ts
 *.tsbuildinfo
 sim-results/
+.coordinator-p2p.key

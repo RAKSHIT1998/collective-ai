@@ -14,6 +14,7 @@ on top of the same network.
 - **workers/gpu-worker** — Go worker wrapping llama.cpp; outbound-only,
   Ed25519 identity, signed leases.
 - **network/protocol** — shared signing and message types.
+- **network/p2p** — libp2p discovery of coordinators (private DHT, signed records).
 
 What actually works today, what is only compiled, and what isn't built yet is
 in **[docs/STATUS.md](docs/STATUS.md)**.
@@ -63,4 +64,4 @@ Android Studio/Xcode, or EAS) — llama.rn doesn't run in Expo Go — and
 [Worker protocol](docs/protocol.md) · [Database](docs/database.md) ·
 [Security](docs/security/threat-model.md) ·
 [Mobile background](docs/mobile/background.md) ·
-[Operations](docs/operations.md) · [Simulation](docs/simulation.md) · [Status](docs/STATUS.md)
+[Operations](docs/operations.md) · [Simulation](docs/simulation.md) · [P2P](docs/p2p.md) · [Status](docs/STATUS.md)

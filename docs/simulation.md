@@ -64,8 +64,7 @@ At 30 s coordinator B is killed with SIGKILL and restarted 10 s later.
 - Work concentrates on the best-scoring phones (13 of 30 jobs went to one
   phone). That is good for latency but unfair to contributors. The scheduler
   has no fairness or exploration term.
-- The app has one coordinator URL. Failover in the simulation is done by the
-  harness; the app itself would not switch coordinators.
+- (Fixed since: the app now reads a signed coordinator list and fails over; see `docs/p2p.md`.)
 
 ## How decentralised is this?
 
@@ -78,9 +77,9 @@ scaled, centrally operated* network:
 | Coordinators | Several instances, interchangeable, survive the loss of one |
 | State | **One** PostgreSQL and **one** Redis. If either goes down, the network stops |
 | Trust | **One** coordinator signing key; leases, manifests and payments are issued by the operator |
-| Discovery / transport | Fixed coordinator URLs over HTTPS. No peer-to-peer (libp2p was not started; see ADR-002) |
+| Discovery / transport | Peer-to-peer discovery of coordinators over a private libp2p DHT with signed records (`docs/p2p.md`); jobs still travel over HTTPS |
 
 Moving towards real decentralisation needs (a) replicated state or a
 consensus-backed ledger, (b) multiple independent signers or verifiable
-results, (c) peer discovery (libp2p) and (d) a way to check workers' output
+results, (c) moving jobs onto peer-to-peer transport and (d) a way to check workers' output
 without trusting them. None of these is built.
