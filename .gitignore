@@ -10,3 +10,7 @@ dist/
 coverage/
 *.log
 .worker-data/
+
+# local runtime state
+dump.rdb
+*.rdb

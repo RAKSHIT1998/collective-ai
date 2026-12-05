@@ -30,7 +30,9 @@ type APIError struct {
 	Msg    string
 }
 
-func (e *APIError) Error() string { return fmt.Sprintf("coordinator %d %s: %s", e.Status, e.Code, e.Msg) }
+func (e *APIError) Error() string {
+	return fmt.Sprintf("coordinator %d %s: %s", e.Status, e.Code, e.Msg)
+}
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any, signed bool) (int, error) {
 	var body []byte

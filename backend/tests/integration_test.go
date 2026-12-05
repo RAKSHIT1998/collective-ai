@@ -461,7 +461,9 @@ func TestOpenAICompatibleEndpoint(t *testing.T) {
 				Delta        struct{ Content string }
 				FinishReason *string `json:"finish_reason"`
 			}
-			Usage *struct{ TotalTokens int `json:"total_tokens"` }
+			Usage *struct {
+				TotalTokens int `json:"total_tokens"`
+			}
 		}
 		if err := json.Unmarshal([]byte(data), &c); err != nil {
 			t.Fatalf("bad chunk %s", data)
@@ -521,3 +523,42 @@ func TestAdminRequiresRoleAndIsAudited(t *testing.T) {
 }
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+func TestEraseSharedContent(t *testing.T) {
+	e := setup(t)
+	owner, _ := e.user("compute_contribution")
+	alice, _ := e.user("shared_inference")
+	bob, _ := e.user("shared_inference")
+	w := e.worker(owner, "nominal")
+
+	id := e.must(e.call("POST", "/v1/inference/jobs", alice, submitBody("e1", "my secret question")), 202)["id"].(string)
+	w.run(w.pollUntil(), []string{"secret", " answer"}, 3, 2)
+	done := e.waitStatus(alice, id, "COMPLETED")
+	charged := done["credits_charged"]
+
+	// Another user's call never touches alice's data.
+	e.must(e.call("POST", "/v1/me/shared-content/erase", bob, nil), 200)
+	if j := e.must(e.call("GET", "/v1/inference/jobs/"+id, alice, nil), 200); j["output"] != "secret answer" {
+		t.Fatalf("bob erased alice's job: %v", j["output"])
+	}
+
+	r := e.must(e.call("POST", "/v1/me/shared-content/erase", alice, nil), 200)
+	if r["erased_jobs"].(float64) != 1 {
+		t.Fatalf("erased %v", r["erased_jobs"])
+	}
+	j := e.must(e.call("GET", "/v1/inference/jobs/"+id, alice, nil), 200)
+	if j["output"] != "" || j["credits_charged"] != charged {
+		t.Fatalf("after erase: output=%q charged=%v (billing must be preserved)", j["output"], j["credits_charged"])
+	}
+	var req string
+	var deltas int
+	e.db.QueryRow(context.Background(), `SELECT request::text FROM inference_jobs WHERE id=$1`, id).Scan(&req)
+	e.db.QueryRow(context.Background(), `SELECT count(*) FROM job_events WHERE job_id=$1 AND type='delta'`, id).Scan(&deltas)
+	if strings.Contains(req, "secret") || deltas != 0 {
+		t.Fatalf("content remains: request=%s deltas=%d", req, deltas)
+	}
+	// Idempotent.
+	if r := e.must(e.call("POST", "/v1/me/shared-content/erase", alice, nil), 200); r["erased_jobs"].(float64) != 0 {
+		t.Fatalf("second erase %v", r["erased_jobs"])
+	}
+}

@@ -393,3 +393,37 @@ func (s *Server) hasConsent(r *http.Request, kind string) (bool, error) {
 	}
 	return granted, err
 }
+
+// eraseSharedContent removes the text of the caller's finished shared jobs:
+// request messages, outputs and streamed deltas. Billing and usage records
+// (token counts, credits) are kept because the ledger is append-only, but they
+// contain no content. Jobs still in flight are left alone; cancel them first.
+func (s *Server) eraseSharedContent(w http.ResponseWriter, r *http.Request) error {
+	uid := auth.FromContext(r.Context()).UserID
+	tx, err := s.DB.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	const terminal = `status IN ('COMPLETED','FAILED','CANCELLED','EXPIRED')`
+	if _, err := tx.Exec(r.Context(), `DELETE FROM job_events WHERE type='delta' AND job_id IN
+		(SELECT id FROM inference_jobs WHERE user_id=$1 AND `+terminal+`)`, uid); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM messages WHERE job_id IN
+		(SELECT id FROM inference_jobs WHERE user_id=$1 AND `+terminal+`)`, uid); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(r.Context(), `UPDATE inference_jobs SET request='{"erased":true}'::jsonb, output_text='', error=NULL, updated_at=now()
+		WHERE user_id=$1 AND `+terminal+` AND request <> '{"erased":true}'::jsonb`, uid)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	_ = audit.Log(r.Context(), s.DB, audit.Entry{ActorUserID: uid, Action: "user.erase_shared_content", TargetType: "user", TargetID: uid,
+		IP: s.ip(r), Metadata: map[string]any{"jobs": tag.RowsAffected()}})
+	httpx.JSON(w, 200, map[string]any{"erased_jobs": tag.RowsAffected()})
+	return nil
+}

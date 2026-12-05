@@ -56,6 +56,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/logout", user(s.logout))
 	mux.HandleFunc("GET /v1/me", user(s.me))
 	mux.HandleFunc("DELETE /v1/me", user(s.deleteMe))
+	mux.HandleFunc("POST /v1/me/shared-content/erase", user(s.eraseSharedContent))
 	mux.HandleFunc("GET /v1/me/usage", user(s.myUsage))
 
 	// Consent & devices
