@@ -31,9 +31,15 @@ re-checked against the database on every request).
 | GET/DELETE /v1/workers[/{id}] | user | Your workers and their measured stats; revoke |
 | /v1/worker/… | worker | Register, heartbeat, poll, accept/reject, events, complete, fail |
 | GET /v1/credits/balance, /ledger, /summary | user | Credits from the append-only ledger |
+| GET/POST /v1/community/keys | user | List / link a community key to your account (proof signed by the key) |
+| POST /v1/community/events | user | Submit a signed event (profile, post, dm, delete); 30 per minute. See [community](../community.md) |
+| GET /v1/community/channels, /channels/{name}/posts | user | Channels; posts newest first (`?before=<unix>`) |
+| GET /v1/community/dms | user | Your encrypted DMs after a cursor (`?after=`) |
+| GET /v1/community/profiles | user | `?pubkeys=a,b` or `?q=name` |
+| POST /v1/community/reports; GET /v1/community/status | user | Report an event; relay peers |
 | /v1/developer/api-keys, /usage | user | API keys and per-request usage |
 | POST /v1/chat/completions | key/user | [OpenAI-compatible](openai-compatibility.md) |
-| /v1/admin/… | admin | Overview, workers, jobs (no content), models, users, credits, audit |
+| /v1/admin/… | admin | Overview, workers, jobs (no content), models, users, credits, community reports and removal, audit |
 
 Job lifecycle: `CREATED → QUEUED → ASSIGNED → ACCEPTED → RUNNING →
 COMPLETED`, with `RETRYING → QUEUED` on worker failure or lease expiry (up

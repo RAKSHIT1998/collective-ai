@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/collective-ai/collective/backend/internal/auth"
+	"github.com/collective-ai/collective/backend/internal/community"
 	"github.com/collective-ai/collective/backend/internal/config"
 	"github.com/collective-ai/collective/backend/internal/directory"
 	"github.com/collective-ai/collective/backend/internal/httpx"
@@ -33,7 +34,10 @@ type Server struct {
 	Inference *inference.Service
 	Hub       *notify.Hub
 	Directory *directory.Directory // nil when the p2p layer is off
-	Limiter   *ratelimit.Limiter
+	Community *community.Service
+	// CommunityMesh exchanges community events with other coordinators (nil when p2p is off).
+	CommunityMesh *community.Mesh
+	Limiter       *ratelimit.Limiter
 }
 
 // Routes builds the HTTP handler.
@@ -109,6 +113,17 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/worker/jobs/{id}/complete", worker(s.workerComplete))
 	mux.HandleFunc("POST /v1/worker/jobs/{id}/fail", worker(s.workerFail))
 
+	// Community (signed events; direct messages are end-to-end encrypted on device)
+	mux.HandleFunc("GET /v1/community/status", user(s.communityStatus))
+	mux.HandleFunc("GET /v1/community/keys", user(s.communityKeys))
+	mux.HandleFunc("POST /v1/community/keys", user(s.communityBindKey))
+	mux.HandleFunc("POST /v1/community/events", user(s.communitySubmit))
+	mux.HandleFunc("GET /v1/community/channels", user(s.communityChannels))
+	mux.HandleFunc("GET /v1/community/channels/{name}/posts", user(s.communityPosts))
+	mux.HandleFunc("GET /v1/community/dms", user(s.communityDMs))
+	mux.HandleFunc("GET /v1/community/profiles", user(s.communityProfiles))
+	mux.HandleFunc("POST /v1/community/reports", user(s.communityReport))
+
 	// Credits
 	mux.HandleFunc("GET /v1/credits/balance", user(s.balance))
 	mux.HandleFunc("GET /v1/credits/ledger", user(s.ledger))
@@ -137,6 +152,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/admin/credits/adjust", admin(s.adminAdjustCredits))
 	mux.HandleFunc("GET /v1/admin/credits/ledger", admin(s.adminLedger))
 	mux.HandleFunc("GET /v1/admin/audit", admin(s.adminAudit))
+	mux.HandleFunc("GET /v1/admin/community/reports", admin(s.adminCommunityReports))
+	mux.HandleFunc("POST /v1/admin/community/events/{id}/remove", admin(s.adminCommunityRemove))
+	mux.HandleFunc("POST /v1/admin/community/events/{id}/dismiss", admin(s.adminCommunityDismiss))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, httpx.ErrNotFound) })
 	return httpx.Middleware(httpx.CORS(s.Cfg.CORSOrigins, mux))

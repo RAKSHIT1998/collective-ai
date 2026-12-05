@@ -28,14 +28,16 @@ type Config struct {
 	WorkerRewardBPS    int64 // share of a charge paid to the worker owner, in basis points
 	PreferMobile       bool
 	MobileOnly         bool
-	QueueTimeout       time.Duration
-	AssignTimeout      time.Duration
-	LeaseTTL           time.Duration
-	HeartbeatTTL       time.Duration
-	MaxAttempts        int
-	TrustProxyHeaders  bool
-	RateLimitPerMinute int
-	PolicyVersion      string
+	// CommunitySyncInterval is how often relays pull missed events from each other.
+	CommunitySyncInterval time.Duration
+	QueueTimeout          time.Duration
+	AssignTimeout         time.Duration
+	LeaseTTL              time.Duration
+	HeartbeatTTL          time.Duration
+	MaxAttempts           int
+	TrustProxyHeaders     bool
+	RateLimitPerMinute    int
+	PolicyVersion         string
 
 	// Peer-to-peer layer (optional; off when P2PListen is empty).
 	PublicURL    string   // this coordinator's public HTTPS URL, published in its signed record
@@ -154,6 +156,7 @@ func Load() (*Config, error) {
 		{&c.AssignTimeout, "JOB_ASSIGN_TIMEOUT", 15 * time.Second},
 		{&c.LeaseTTL, "JOB_LEASE_TTL", 45 * time.Second},
 		{&c.HeartbeatTTL, "WORKER_HEARTBEAT_TTL", 30 * time.Second},
+		{&c.CommunitySyncInterval, "COMMUNITY_SYNC_INTERVAL", 30 * time.Second},
 	}
 	for _, d := range durs {
 		v, err := envDur(d.key, d.def)

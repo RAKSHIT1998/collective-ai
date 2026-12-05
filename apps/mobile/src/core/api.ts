@@ -1,6 +1,7 @@
 // Typed client for the Collective AI coordinator. Platform-free: storage and
 // streaming transport are injected so the same code runs on device and in Node.
 
+import type { CommunityEvent } from './community';
 import type { SignedCoordinatorRecord } from './verify';
 
 export interface Tokens {
@@ -292,6 +293,19 @@ export class ApiClient {
   revokeWorker = (id: string) => this.request<void>('DELETE', `/v1/workers/${id}`);
   myWorkers = () => this.request<{ data: any[] }>('GET', '/v1/workers');
   enrollmentToken = (label: string) => this.request<{ token: string; expires_at: string }>('POST', '/v1/workers/enrollment-tokens', { label });
+
+  // ---------------------------------------------------------------- community
+  communityStatus = () => this.request<{ p2p_enabled: boolean; relay_peers: string[] }>('GET', '/v1/community/status');
+  communityKeys = () => this.request<{ data: string[] }>('GET', '/v1/community/keys');
+  bindCommunityKey = (pubkey: string, proof: string) => this.request<{ pubkey: string }>('POST', '/v1/community/keys', { pubkey, proof });
+  submitCommunityEvent = (e: CommunityEvent) => this.request<{ id: string; stored: boolean }>('POST', '/v1/community/events', e);
+  communityChannels = () => this.request<{ data: { name: string; posts_30d: number; last_post_at: number }[] }>('GET', '/v1/community/channels');
+  communityPosts = (channel: string, before?: number) =>
+    this.request<{ data: CommunityEvent[] }>('GET', `/v1/community/channels/${encodeURIComponent(channel)}/posts${before ? `?before=${before}` : ''}`);
+  communityDMs = (after: number) => this.request<{ data: CommunityEvent[]; cursor: number }>('GET', `/v1/community/dms?after=${after}`);
+  communityProfiles = (q: { pubkeys?: string[]; search?: string }) =>
+    this.request<{ data: CommunityEvent[] }>('GET', `/v1/community/profiles?${q.search ? `q=${encodeURIComponent(q.search)}` : `pubkeys=${(q.pubkeys ?? []).map(encodeURIComponent).join(',')}`}`);
+  reportCommunityEvent = (eventId: string, reason: string) => this.request<{ ok: boolean }>('POST', '/v1/community/reports', { event_id: eventId, reason });
 
   // ---------------------------------------------------------------- shared inference
   submitJob(req: {

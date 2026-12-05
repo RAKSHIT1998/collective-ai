@@ -25,6 +25,7 @@ import (
 
 	"github.com/collective-ai/collective/backend/internal/api"
 	"github.com/collective-ai/collective/backend/internal/auth"
+	"github.com/collective-ai/collective/backend/internal/community"
 	"github.com/collective-ai/collective/backend/internal/config"
 	"github.com/collective-ai/collective/backend/internal/credits"
 	"github.com/collective-ai/collective/backend/internal/db"
@@ -211,7 +212,7 @@ func serve(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) error {
 	inf := &inference.Service{DB: pool, Cfg: cfg, Models: reg, Hub: hub}
 	wk := &workers.Service{DB: pool, Redis: rdb, PubKey: pub}
 	srv := &api.Server{Cfg: cfg, DB: pool, Redis: rdb, Auth: authSvc, Workers: wk, Models: reg, Inference: inf, Hub: hub,
-		Limiter: &ratelimit.Limiter{R: rdb}}
+		Limiter: &ratelimit.Limiter{R: rdb}, Community: &community.Service{DB: pool, NetKey: cfg.SigningKey}}
 
 	bg, cancelBG := context.WithCancel(ctx)
 	defer cancelBG()
@@ -221,6 +222,11 @@ func serve(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) error {
 			return fmt.Errorf("p2p: %w", err)
 		}
 		srv.Directory = dir
+		mesh, err := community.StartMesh(bg, srv.Community, dir, cfg.CommunitySyncInterval)
+		if err != nil {
+			return fmt.Errorf("community relay: %w", err)
+		}
+		srv.Community.Mesh, srv.CommunityMesh = mesh, mesh
 	}
 	go hub.Run(bg)
 	go inf.RunDispatcher(bg)

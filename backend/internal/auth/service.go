@@ -232,7 +232,7 @@ func (s *Service) DeleteAccount(ctx context.Context, userID string) error {
 			`UPDATE inference_jobs SET request='{"redacted":true}', output_text='' WHERE user_id=$1`,
 			`DELETE FROM job_events WHERE job_id IN (SELECT id FROM inference_jobs WHERE user_id=$1)`,
 			`UPDATE users SET status='deleted', deleted_at=now(), email='deleted+' || id || '@invalid', display_name='', password_hash='!' WHERE id=$1`,
-			`INSERT INTO audit_logs (actor_user_id, action, target_type, target_id) VALUES ($1,'user.account_deleted','user',$1::text)`,
+			`INSERT INTO audit_logs (actor_user_id, action, target_type, target_id) VALUES ($1::uuid,'user.account_deleted','user',$1::uuid::text)`,
 		}
 		for _, q := range stmts {
 			if _, err := tx.Exec(ctx, q, userID); err != nil {

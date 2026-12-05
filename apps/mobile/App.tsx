@@ -14,10 +14,12 @@ import { Models } from './src/screens/Models';
 import { Privacy } from './src/screens/Privacy';
 import { Contribute } from './src/screens/Contribute';
 import { Profile } from './src/screens/Profile';
+import { Community } from './src/screens/Community';
 
-type Tab = 'chat' | 'models' | 'privacy' | 'contribute' | 'profile';
+type Tab = 'chat' | 'community' | 'models' | 'privacy' | 'contribute' | 'profile';
 const TABS: { key: Tab; label: string; glyph: string }[] = [
   { key: 'chat', label: 'Chat', glyph: '◐' },
+  { key: 'community', label: 'Community', glyph: '◎' },
   { key: 'models', label: 'Models', glyph: '▦' },
   { key: 'privacy', label: 'Privacy', glyph: '◈' },
   { key: 'contribute', label: 'Contribute', glyph: '⬡' },
@@ -41,6 +43,7 @@ function Shell() {
           {TABS.map((t) => (
             <View key={t.key} style={{ flex: 1, display: tab === t.key ? 'flex' : 'none' }}>
               {t.key === 'chat' ? <Chat openModels={() => setTab('models')} />
+                : t.key === 'community' ? <Community />
                 : t.key === 'models' ? <Models />
                 : t.key === 'privacy' ? <Privacy />
                 : t.key === 'contribute' ? <Contribute />

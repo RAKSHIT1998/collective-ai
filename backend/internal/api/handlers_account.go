@@ -100,6 +100,11 @@ func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request) error {
 	if in.Confirm != "DELETE MY ACCOUNT" {
 		return httpx.Invalid("confirm", `send {"confirm":"DELETE MY ACCOUNT"} to permanently delete your account`)
 	}
+	// Remove the user's community posts and messages from every relay first:
+	// once the account is gone this relay can no longer tell which keys were theirs.
+	if err := s.Community.PurgeUser(r.Context(), auth.FromContext(r.Context()).UserID); err != nil {
+		return err
+	}
 	if err := s.Auth.DeleteAccount(r.Context(), auth.FromContext(r.Context()).UserID); err != nil {
 		return err
 	}

@@ -84,10 +84,15 @@ func (d *Directory) publish() error {
 }
 
 // Records returns verified coordinator records: this one first, then the
-// others found on the DHT (cached for 30 s).
+// others found on the DHT (cached for 30 s, or 3 s while no other
+// coordinator has been found, so a node that just joined finds peers fast).
 func (d *Directory) Records(ctx context.Context) []p2p.SignedRecord {
 	d.mu.Lock()
-	if time.Since(d.fetched) < 30*time.Second && d.cached != nil {
+	ttl := 30 * time.Second
+	if len(d.cached) <= 1 {
+		ttl = 3 * time.Second
+	}
+	if time.Since(d.fetched) < ttl && d.cached != nil {
 		out := d.cached
 		d.mu.Unlock()
 		return out

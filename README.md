@@ -36,7 +36,10 @@ OpenAI-compatible API on top of the same network.
 4. **Phone GPUs.** Phones run models on their GPU where they can (Metal on
    iPhone, OpenCL on Adreno 700+ with the Q4_0 "(GPU)" models), falling back
    to the CPU. `SCHEDULER_MOBILE_ONLY=true` runs the network on phones alone.
-5. **Peer-to-peer discovery.** Coordinators publish signed records on a
+5. **Community.** Public channels and end-to-end encrypted direct messages,
+   signed on the phone and relayed between coordinators over libp2p, each
+   with its own copy. See [docs/community.md](docs/community.md).
+6. **Peer-to-peer discovery.** Coordinators publish signed records on a
    private libp2p DHT, so workers and apps aren't tied to one fixed URL and
    survive the loss of a coordinator.
 
@@ -165,7 +168,7 @@ and `COLLECTIVE_BOOTSTRAP_PEERS` on workers.
 [Security](docs/security/threat-model.md) ·
 [Mobile background](docs/mobile/background.md) · [Phone GPUs](docs/mobile/phone-gpu.md) ·
 [Operations](docs/operations.md) · [Simulation](docs/simulation.md) ·
-[P2P](docs/p2p.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
+[P2P](docs/p2p.md) · [Community](docs/community.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
 
 ## Security
 

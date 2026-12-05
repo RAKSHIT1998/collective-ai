@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { api, fmt } from '@/lib/api';
 import { Err, Shell, Stat, Status, useLoad } from '@/lib/ui';
 
-type Tab = 'overview' | 'workers' | 'jobs' | 'models' | 'users' | 'credits' | 'audit';
+type Tab = 'overview' | 'workers' | 'jobs' | 'models' | 'users' | 'credits' | 'community' | 'audit';
 
 interface Overview {
   registered_users: number; active_devices_24h: number; online_workers: number; online_gpu_workers: number; online_mobile_workers: number;
@@ -321,9 +321,66 @@ function AuditTab() {
   );
 }
 
+interface CommunityReport {
+  id: number; event_id: string; reason: string; status: string; created_at: string; reports_for_event: number;
+  event: { id: string; pubkey: string; created_at: number; kind: string; channel?: string; content: string } | null;
+}
+
+// Moderation: removal is signed with the network key and applied by every
+// relay. Direct-message text is never shown: relays only hold ciphertext.
+function CommunityTab() {
+  const [status, setStatus] = useState('open');
+  const r = useLoad<{ data: CommunityReport[] }>(`/v1/admin/community/reports?status=${status}`);
+  const [err, setErr] = useState<string | null>(null);
+  const act = async (x: CommunityReport, action: 'remove' | 'dismiss') => {
+    let body: object = {};
+    if (action === 'remove') {
+      const reason = ask('Reason for removing this from every relay (audit log):');
+      if (!reason) return;
+      body = { reason };
+    }
+    try { await api('POST', `/v1/admin/community/events/${x.event_id}/${action}`, body); void r.reload(); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <>
+      <Err e={err ?? r.error} />
+      <div className="tabs" role="tablist" style={{ marginBottom: 12 }}>
+        {['open', 'removed', 'dismissed'].map((s) => <button key={s} role="tab" aria-selected={status === s} className={status === s ? 'on' : ''} onClick={() => setStatus(s)}>{s}</button>)}
+      </div>
+      <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
+        <table>
+          <thead><tr><th>Reported</th><th>Reason</th><th>Content</th><th>Reports</th><th /></tr></thead>
+          <tbody>
+            {(r.data?.data ?? []).length === 0 ? <tr><td colSpan={5} className="faint">No {status} reports.</td></tr> : null}
+            {(r.data?.data ?? []).map((x) => (
+              <tr key={x.id}>
+                <td>{fmt.date(x.created_at)}</td>
+                <td>{x.reason}</td>
+                <td style={{ maxWidth: 420 }}>
+                  {x.event ? <>
+                    <div className="faint mono">{x.event.kind}{x.event.channel ? ` · #${x.event.channel}` : ''} · author {x.event.pubkey.slice(0, 10)}…</div>
+                    <div>{x.event.kind === 'dm' ? <span className="faint">(encrypted direct message: content not visible)</span> : x.event.content || <span className="faint">(deleted by author)</span>}</div>
+                  </> : <span className="faint">(already removed)</span>}
+                </td>
+                <td>{x.reports_for_event}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {x.status === 'open' && x.event ? <>
+                    <button className="danger" onClick={() => act(x, 'remove')}>Remove everywhere</button>{' '}
+                    <button onClick={() => act(x, 'dismiss')}>Dismiss</button>
+                  </> : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 function Admin() {
   const [tab, setTab] = useState<Tab>('overview');
-  const tabs: [Tab, string][] = [['overview', 'Overview'], ['workers', 'Workers'], ['jobs', 'Jobs'], ['models', 'Models'], ['users', 'Users'], ['credits', 'Credits'], ['audit', 'Audit log']];
+  const tabs: [Tab, string][] = [['overview', 'Overview'], ['workers', 'Workers'], ['jobs', 'Jobs'], ['models', 'Models'], ['users', 'Users'], ['credits', 'Credits'], ['community', 'Community'], ['audit', 'Audit log']];
   return (
     <>
       <h2>Network administration</h2>
@@ -331,7 +388,7 @@ function Admin() {
         {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {tab === 'overview' ? <OverviewTab /> : tab === 'workers' ? <WorkersTab /> : tab === 'jobs' ? <JobsTab /> : tab === 'models' ? <ModelsTab />
-        : tab === 'users' ? <UsersTab /> : tab === 'credits' ? <CreditsTab /> : <AuditTab />}
+        : tab === 'users' ? <UsersTab /> : tab === 'credits' ? <CreditsTab /> : tab === 'community' ? <CommunityTab /> : <AuditTab />}
     </>
   );
 }

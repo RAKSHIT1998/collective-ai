@@ -25,6 +25,7 @@ import (
 
 	"github.com/collective-ai/collective/backend/internal/api"
 	"github.com/collective-ai/collective/backend/internal/auth"
+	"github.com/collective-ai/collective/backend/internal/community"
 	"github.com/collective-ai/collective/backend/internal/config"
 	"github.com/collective-ai/collective/backend/internal/credits"
 	"github.com/collective-ai/collective/backend/internal/db"
@@ -98,7 +99,7 @@ func setup(t *testing.T) *env {
 	inf := &inference.Service{DB: pool, Cfg: cfg, Models: reg, Hub: hub}
 	pub := key.Public().(ed25519.PublicKey)
 	s := &api.Server{Cfg: cfg, DB: pool, Redis: rdb, Auth: authSvc, Workers: &workers.Service{DB: pool, Redis: rdb, PubKey: pub},
-		Models: reg, Inference: inf, Hub: hub, Limiter: &ratelimit.Limiter{R: rdb}}
+		Models: reg, Inference: inf, Hub: hub, Limiter: &ratelimit.Limiter{R: rdb}, Community: &community.Service{DB: pool, NetKey: key}}
 	bg, cancel := context.WithCancel(ctx)
 	go hub.Run(bg)
 	go inf.RunDispatcher(bg)

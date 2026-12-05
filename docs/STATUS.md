@@ -55,6 +55,17 @@ What is not verified:
 | Phones-only network (`SCHEDULER_MOBILE_ONLY`) | Tested + verified | Scheduler unit test; live test with a server online: the job waited for a phone, then a phone served it; no attempts went to the server |
 | Subscription / ad-preference UI | Not started (by design) | Payments don't exist. The UI says no plan can be bought and no ads are shown |
 
+## Community (decentralised channels and messaging)
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| Signed events (profiles, posts, replies, deletions) with a shared Go/TypeScript vector | Tested | Unit tests on both sides assert the same id and signature |
+| End-to-end encrypted direct messages (X25519 + HKDF + XChaCha20-Poly1305) | Tested + verified | Unit tests (tampering detected); live: decrypted across two coordinators; relays hold only ciphertext |
+| Relay replication between coordinators over libp2p (gossip + sync) | Tested + verified | Integration test with two relays on separate databases; live with two coordinator processes, separate PostgreSQL databases: identical event sets afterwards |
+| Moderation: reports, network-signed removal, author deletion, account deletion purge | Tested | Integration tests; removal spreads between relays and can't come back via sync; audited. Admin console "Community" tab |
+| Community screen in the app (channels, replies, DMs, block, report, delete) | Implemented | Typechecks and bundles; not run on a device |
+| Images / files, push, multi-device keys, forward secrecy | Not started | See `docs/community.md` limitations |
+
 ## Product B — contributor system
 
 | Feature | Status | Evidence / notes |
