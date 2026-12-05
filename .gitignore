@@ -1,0 +1,12 @@
+.env
+*.env.local
+.models/
+third_party/
+bin/
+node_modules/
+.expo/
+dist/
+.next/
+coverage/
+*.log
+.worker-data/

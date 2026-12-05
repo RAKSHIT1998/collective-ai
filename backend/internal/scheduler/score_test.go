@@ -1,0 +1,91 @@
+package scheduler
+
+import (
+	"testing"
+	"time"
+)
+
+const ttl = 30 * time.Second
+
+func base(id string) Candidate {
+	return Candidate{WorkerID: id, Kind: "gpu_server", RAMFreeMB: 8000, ThermalState: "nominal", MaxConcurrency: 2,
+		JobsCompleted: 10, HeartbeatAge: time.Second}
+}
+
+func TestNeverRoutesToIneligibleWorker(t *testing.T) {
+	req := Requirement{RequiredRAMMB: 4000, Excluded: map[string]bool{"x": true}}
+	cases := map[string]struct {
+		mut  func(*Candidate)
+		want RejectReason
+	}{
+		"low memory":     {func(c *Candidate) { c.RAMFreeMB = 1000 }, RejMemory},
+		"hot":            {func(c *Candidate) { c.ThermalState = "serious" }, RejThermal},
+		"critical":       {func(c *Candidate) { c.ThermalState = "critical" }, RejThermal},
+		"full":           {func(c *Candidate) { c.ActiveJobs = 2 }, RejCapacity},
+		"stale":          {func(c *Candidate) { c.HeartbeatAge = time.Minute }, RejStale},
+		"excluded":       {func(c *Candidate) { c.WorkerID = "x" }, RejExcluded},
+		"unreliable":     {func(c *Candidate) { c.JobsCompleted = 0; c.JobsFailed = 10 }, RejUnreliable},
+		"vram satisfies": {func(c *Candidate) { c.RAMFreeMB = 100; c.HasGPU = true; c.VRAMFreeMB = 6000 }, OK},
+	}
+	for name, tc := range cases {
+		c := base("w")
+		tc.mut(&c)
+		if got := Eligible(c, req, ttl); got != tc.want {
+			t.Errorf("%s: got %q want %q", name, got, tc.want)
+		}
+	}
+	// A very fast but ineligible worker must still be excluded from ranking.
+	fast := base("fast")
+	fast.ObservedTPS = 500
+	fast.RAMFreeMB = 100
+	ranked, rej := Rank([]Candidate{fast, base("ok")}, req, DefaultWeights, false, ttl)
+	if len(ranked) != 1 || ranked[0].WorkerID != "ok" || rej["fast"] != RejMemory {
+		t.Fatalf("ineligible worker ranked: %+v %+v", ranked, rej)
+	}
+}
+
+func TestPrefersFasterReliableIdleWorker(t *testing.T) {
+	slow, fast, busy, flaky := base("slow"), base("fast"), base("busy"), base("flaky")
+	slow.ObservedTPS, fast.ObservedTPS, busy.ObservedTPS, flaky.ObservedTPS = 10, 50, 50, 50
+	busy.ActiveJobs = 1
+	flaky.JobsFailed = 8
+	ranked, _ := Rank([]Candidate{slow, busy, flaky, fast}, Requirement{RequiredRAMMB: 500}, DefaultWeights, false, ttl)
+	if ranked[0].WorkerID != "fast" {
+		t.Fatalf("expected fast first, got %v", ranked)
+	}
+}
+
+func TestMobilePreferenceAndGPUFallback(t *testing.T) {
+	gpu, phone := base("gpu"), base("phone")
+	gpu.ObservedTPS = 60
+	phone.Kind, phone.ObservedTPS = "mobile", 15
+	ranked, _ := Rank([]Candidate{gpu, phone}, Requirement{RequiredRAMMB: 500}, DefaultWeights, true, ttl)
+	if ranked[0].WorkerID != "phone" {
+		t.Fatalf("preferMobile should pick phone, got %s", ranked[0].WorkerID)
+	}
+	// Phone too hot → GPU fallback.
+	phone.ThermalState = "serious"
+	ranked, _ = Rank([]Candidate{gpu, phone}, Requirement{RequiredRAMMB: 500}, DefaultWeights, true, ttl)
+	if len(ranked) != 1 || ranked[0].WorkerID != "gpu" {
+		t.Fatalf("expected GPU fallback, got %v", ranked)
+	}
+}
+
+func TestRegionAndDeterminism(t *testing.T) {
+	a, b := base("a"), base("b")
+	b.Region = "eu"
+	ranked, _ := Rank([]Candidate{a, b}, Requirement{Region: "eu"}, DefaultWeights, false, ttl)
+	if ranked[0].WorkerID != "b" {
+		t.Fatal("region match should win")
+	}
+	ranked, _ = Rank([]Candidate{base("z"), base("a")}, Requirement{}, DefaultWeights, false, ttl)
+	if ranked[0].WorkerID != "a" {
+		t.Fatal("ties must break deterministically by id")
+	}
+}
+
+func TestReliabilitySmoothing(t *testing.T) {
+	if r := Reliability(Candidate{}); r != 0.5 {
+		t.Fatalf("new worker reliability = %v", r)
+	}
+}

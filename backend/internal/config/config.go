@@ -1,0 +1,142 @@
+// Package config loads coordinator configuration from environment variables.
+// Secrets are never logged; String() redacts them.
+package config
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Env               string // development|test|production
+	HTTPAddr          string
+	DatabaseURL       string
+	RedisURL          string
+	AccessTokenSecret []byte
+	AccessTokenTTL    time.Duration
+	RefreshTokenTTL   time.Duration
+	SigningKey        ed25519.PrivateKey
+	CORSOrigins       []string
+
+	SignupGrantCredits int64
+	WorkerRewardBPS    int64 // share of a charge paid to the worker owner, in basis points
+	PreferMobile       bool
+	QueueTimeout       time.Duration
+	AssignTimeout      time.Duration
+	LeaseTTL           time.Duration
+	HeartbeatTTL       time.Duration
+	MaxAttempts        int
+	TrustProxyHeaders  bool
+	RateLimitPerMinute int
+	PolicyVersion      string
+}
+
+func env(k, def string) string {
+	if v, ok := os.LookupEnv(k); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(k string, def int64) (int64, error) {
+	v := os.Getenv(k)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", k, err)
+	}
+	return n, nil
+}
+
+func envDur(k string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(k)
+	if v == "" {
+		return def, nil
+	}
+	return time.ParseDuration(v)
+}
+
+// Load reads configuration and validates it. In production, missing secrets
+// are fatal; in development, they are an error too, but `make setup`
+// generates them into .env.
+func Load() (*Config, error) {
+	c := &Config{
+		Env:           env("COLLECTIVE_ENV", "development"),
+		HTTPAddr:      env("HTTP_ADDR", ":8080"),
+		DatabaseURL:   os.Getenv("DATABASE_URL"),
+		RedisURL:      env("REDIS_URL", "redis://localhost:6379/0"),
+		PolicyVersion: env("PRIVACY_POLICY_VERSION", "2026-12-01"),
+	}
+	var errs []error
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New("DATABASE_URL is required"))
+	}
+	secret := os.Getenv("ACCESS_TOKEN_SECRET")
+	if len(secret) < 32 {
+		errs = append(errs, errors.New("ACCESS_TOKEN_SECRET must be at least 32 characters"))
+	}
+	c.AccessTokenSecret = []byte(secret)
+
+	seed, err := base64.StdEncoding.DecodeString(os.Getenv("COORDINATOR_SIGNING_KEY"))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		errs = append(errs, errors.New("COORDINATOR_SIGNING_KEY must be a base64-encoded 32-byte Ed25519 seed"))
+	} else {
+		c.SigningKey = ed25519.NewKeyFromSeed(seed)
+	}
+	if o := os.Getenv("CORS_ORIGINS"); o != "" {
+		for _, s := range strings.Split(o, ",") {
+			c.CORSOrigins = append(c.CORSOrigins, strings.TrimSpace(s))
+		}
+	}
+	var n int64
+	if n, err = envInt("SIGNUP_GRANT_CREDITS", 10000); err != nil {
+		errs = append(errs, err)
+	}
+	c.SignupGrantCredits = n
+	if n, err = envInt("WORKER_REWARD_BPS", 7000); err != nil || n < 0 || n > 10000 {
+		errs = append(errs, errors.New("WORKER_REWARD_BPS must be 0..10000"))
+	}
+	c.WorkerRewardBPS = n
+	if n, err = envInt("JOB_MAX_ATTEMPTS", 3); err != nil || n < 1 || n > 10 {
+		errs = append(errs, errors.New("JOB_MAX_ATTEMPTS must be 1..10"))
+	}
+	c.MaxAttempts = int(n)
+	if n, err = envInt("RATE_LIMIT_PER_MINUTE", 120); err != nil || n < 1 {
+		errs = append(errs, errors.New("RATE_LIMIT_PER_MINUTE must be positive"))
+	}
+	c.RateLimitPerMinute = int(n)
+	c.PreferMobile = env("SCHEDULER_PREFER_MOBILE", "true") == "true"
+	c.TrustProxyHeaders = env("TRUST_PROXY_HEADERS", "false") == "true"
+
+	durs := []struct {
+		dst *time.Duration
+		key string
+		def time.Duration
+	}{
+		{&c.AccessTokenTTL, "ACCESS_TOKEN_TTL", 15 * time.Minute},
+		{&c.RefreshTokenTTL, "REFRESH_TOKEN_TTL", 30 * 24 * time.Hour},
+		{&c.QueueTimeout, "JOB_QUEUE_TIMEOUT", 60 * time.Second},
+		{&c.AssignTimeout, "JOB_ASSIGN_TIMEOUT", 15 * time.Second},
+		{&c.LeaseTTL, "JOB_LEASE_TTL", 45 * time.Second},
+		{&c.HeartbeatTTL, "WORKER_HEARTBEAT_TTL", 30 * time.Second},
+	}
+	for _, d := range durs {
+		v, err := envDur(d.key, d.def)
+		if err != nil || v <= 0 {
+			errs = append(errs, fmt.Errorf("%s must be a positive duration", d.key))
+		}
+		*d.dst = v
+	}
+	if c.Env == "production" && strings.Contains(c.DatabaseURL, "sslmode=disable") {
+		errs = append(errs, errors.New("production DATABASE_URL must not use sslmode=disable"))
+	}
+	return c, errors.Join(errs...)
+}
