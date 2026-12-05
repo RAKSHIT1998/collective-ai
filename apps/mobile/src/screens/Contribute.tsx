@@ -37,7 +37,7 @@ export function Contribute() {
   const limitsRef = useRef(limits);
   limitsRef.current = limits;
 
-  useEffect(() => { void storedIdentity(app.api.baseUrl).then(setPhoneId); }, [app.api.baseUrl]);
+  useEffect(() => { void storedIdentity(app.api.primaryUrl).then(setPhoneId); }, [app.api.baseUrl]);
   const stopPhone = useCallback(async () => {
     const w = workerRef.current;
     workerRef.current = null;
@@ -187,7 +187,7 @@ export function Contribute() {
         {!phoneId ? (
           <Button title="Enroll this phone" style={{ marginTop: space.md }} loading={busy} onPress={withConsent(async () => {
             const { token: t } = await app.api.enrollmentToken('this-phone');
-            setPhoneId(await enrollPhone(app.api.baseUrl, t, app.device?.model ?? 'My phone'));
+            setPhoneId(await enrollPhone(app.api.primaryUrl, t, app.device?.model ?? 'My phone'));
             app.toast('Phone enrolled');
             await load();
           })} />

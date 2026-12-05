@@ -10,6 +10,7 @@ import (
 
 	"github.com/collective-ai/collective/backend/internal/auth"
 	"github.com/collective-ai/collective/backend/internal/httpx"
+	"github.com/collective-ai/collective/network/p2p"
 	"github.com/collective-ai/collective/network/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -18,6 +19,18 @@ func (s *Server) networkInfo(w http.ResponseWriter, r *http.Request) error {
 	pub := s.Cfg.SigningKey.Public().(ed25519.PublicKey)
 	httpx.JSON(w, 200, protocol.NetworkInfo{CoordinatorPublicKey: protocol.B64(pub), KeyID: protocol.KeyID(pub),
 		ProtocolVersion: "1", ServerTime: time.Now().UTC()})
+	return nil
+}
+
+// networkCoordinators lists the coordinators of this network that the p2p
+// layer has found, as records signed with the network key. Clients verify
+// each signature themselves, so a coordinator can't add a fake peer.
+func (s *Server) networkCoordinators(w http.ResponseWriter, r *http.Request) error {
+	recs := []p2p.SignedRecord{}
+	if s.Directory != nil {
+		recs = s.Directory.Records(r.Context())
+	}
+	httpx.JSON(w, 200, map[string]any{"data": recs, "p2p_enabled": s.Directory != nil})
 	return nil
 }
 

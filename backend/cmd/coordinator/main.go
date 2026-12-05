@@ -28,6 +28,7 @@ import (
 	"github.com/collective-ai/collective/backend/internal/config"
 	"github.com/collective-ai/collective/backend/internal/credits"
 	"github.com/collective-ai/collective/backend/internal/db"
+	"github.com/collective-ai/collective/backend/internal/directory"
 	"github.com/collective-ai/collective/backend/internal/inference"
 	"github.com/collective-ai/collective/backend/internal/models"
 	"github.com/collective-ai/collective/backend/internal/notify"
@@ -214,6 +215,13 @@ func serve(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) error {
 
 	bg, cancelBG := context.WithCancel(ctx)
 	defer cancelBG()
+	if len(cfg.P2PListen) > 0 {
+		dir, err := directory.Start(bg, cfg.SigningKey, cfg.PublicURL, cfg.Region, cfg.P2PKeyFile, cfg.P2PListen, cfg.P2PBootstrap)
+		if err != nil {
+			return fmt.Errorf("p2p: %w", err)
+		}
+		srv.Directory = dir
+	}
 	go hub.Run(bg)
 	go inf.RunDispatcher(bg)
 	go func() {

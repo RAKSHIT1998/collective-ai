@@ -11,6 +11,7 @@ import (
 
 	"github.com/collective-ai/collective/backend/internal/auth"
 	"github.com/collective-ai/collective/backend/internal/config"
+	"github.com/collective-ai/collective/backend/internal/directory"
 	"github.com/collective-ai/collective/backend/internal/httpx"
 	"github.com/collective-ai/collective/backend/internal/inference"
 	"github.com/collective-ai/collective/backend/internal/models"
@@ -31,6 +32,7 @@ type Server struct {
 	Models    *models.Registry
 	Inference *inference.Service
 	Hub       *notify.Hub
+	Directory *directory.Directory // nil when the p2p layer is off
 	Limiter   *ratelimit.Limiter
 }
 
@@ -47,6 +49,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { httpx.JSON(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /readyz", httpx.H(s.ready))
 	mux.HandleFunc("GET /v1/network/info", httpx.H(s.networkInfo))
+	mux.HandleFunc("GET /v1/network/coordinators", httpx.H(s.networkCoordinators))
 	mux.HandleFunc("GET /v1/network/status", httpx.H(s.networkStatus))
 
 	// Auth

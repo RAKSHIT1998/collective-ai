@@ -76,3 +76,33 @@ export async function hashStream(stream: ReadableStream<Uint8Array>, onProgress?
   }
   return h.hex();
 }
+
+export interface CoordinatorRecord {
+  peer_id: string;
+  url: string;
+  region?: string;
+  key_id: string;
+  issued_at: string;
+  expires_at: string;
+}
+export interface SignedCoordinatorRecord { record: CoordinatorRecord; payload: string; signature: string }
+
+/**
+ * Verifies a coordinator record from the p2p directory (network/p2p) and
+ * returns the *signed* record. Rejects bad signatures, expired records and
+ * plain-http URLs other than local development addresses.
+ */
+export function verifyCoordinatorRecord(pinnedPublicKeyB64: string, sr: SignedCoordinatorRecord, nowMs = Date.now()): CoordinatorRecord {
+  const payload = b64urlDecode(sr.payload);
+  const sig = b64urlDecode(sr.signature);
+  const pub = b64urlDecode(pinnedPublicKeyB64);
+  const prefix = enc.encode('collective-coordinator-record-v1\n');
+  const msg = new Uint8Array(prefix.length + payload.length);
+  msg.set(prefix);
+  msg.set(payload, prefix.length);
+  if (sig.length !== 64 || pub.length !== 32 || !ed25519.verify(sig, msg, pub)) throw new Error('coordinator record signature invalid');
+  const r = JSON.parse(dec.decode(payload)) as CoordinatorRecord;
+  if (!(nowMs < Date.parse(r.expires_at))) throw new Error('coordinator record expired');
+  if (!/^https:\/\//.test(r.url) && !/^http:\/\/(localhost|127\.|10\.|192\.168\.)/.test(r.url)) throw new Error('coordinator record URL is not https');
+  return r;
+}

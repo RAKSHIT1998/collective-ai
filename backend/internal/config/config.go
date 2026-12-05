@@ -35,6 +35,23 @@ type Config struct {
 	TrustProxyHeaders  bool
 	RateLimitPerMinute int
 	PolicyVersion      string
+
+	// Peer-to-peer layer (optional; off when P2PListen is empty).
+	PublicURL    string   // this coordinator's public HTTPS URL, published in its signed record
+	Region       string   // advertised region (optional)
+	P2PListen    []string // libp2p multiaddrs, e.g. /ip4/0.0.0.0/tcp/4001
+	P2PBootstrap []string // other coordinators' multiaddrs including /p2p/<peer id>
+	P2PKeyFile   string   // this node's libp2p identity (not the network signing key)
+}
+
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func env(k, def string) string {
@@ -115,6 +132,14 @@ func Load() (*Config, error) {
 	c.RateLimitPerMinute = int(n)
 	c.PreferMobile = env("SCHEDULER_PREFER_MOBILE", "true") == "true"
 	c.TrustProxyHeaders = env("TRUST_PROXY_HEADERS", "false") == "true"
+	c.PublicURL = strings.TrimRight(os.Getenv("PUBLIC_URL"), "/")
+	c.Region = os.Getenv("COORDINATOR_REGION")
+	c.P2PListen = splitList(os.Getenv("P2P_LISTEN"))
+	c.P2PBootstrap = splitList(os.Getenv("P2P_BOOTSTRAP"))
+	c.P2PKeyFile = env("P2P_KEY_FILE", ".coordinator-p2p.key")
+	if len(c.P2PListen) > 0 && c.PublicURL == "" {
+		errs = append(errs, errors.New("PUBLIC_URL is required when P2P_LISTEN is set (it is what other nodes are told to use)"))
+	}
 
 	durs := []struct {
 		dst *time.Duration

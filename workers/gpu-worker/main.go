@@ -31,7 +31,7 @@ const version = "0.1.0"
 
 type settings struct {
 	Coordinator, DataDir, Name, Region, Token, LlamaBin string
-	Models                                              []string
+	Models, Bootstrap                                   []string
 	MaxJobs, CtxSize, GPULayers, Threads                int
 }
 
@@ -55,6 +55,7 @@ func load() settings {
 	host, _ := os.Hostname()
 	s := settings{
 		Coordinator: strings.TrimRight(envOr("COLLECTIVE_COORDINATOR_URL", "http://localhost:8080"), "/"),
+		Bootstrap:   splitList(os.Getenv("COLLECTIVE_BOOTSTRAP_PEERS")),
 		DataDir:     envOr("COLLECTIVE_WORKER_DATA", ".worker-data"),
 		Name:        envOr("COLLECTIVE_WORKER_NAME", host),
 		Region:      os.Getenv("COLLECTIVE_WORKER_REGION"),
@@ -187,6 +188,15 @@ func runCmd(ctx context.Context, cmd string) error {
 		return err
 	}
 	c := &Client{Base: s.Coordinator, HTTP: &http.Client{Timeout: 60 * time.Second}, WorkerID: st.WorkerID, Key: key}
+	// Peer-to-peer discovery: find other coordinators of this network so the
+	// worker keeps working if the configured one goes away.
+	if len(s.Bootstrap) > 0 {
+		stopP2P, err := startDiscovery(ctx, s.Bootstrap, pinned, c)
+		if err != nil {
+			return fmt.Errorf("p2p: %w", err)
+		}
+		defer stopP2P()
+	}
 	// Refuse to work for a coordinator whose key changed since enrolment.
 	var info protocol.NetworkInfo
 	if err := c.Get(ctx, "/v1/network/info", &info); err != nil {
@@ -245,4 +255,14 @@ func status(ctx context.Context, s settings, st *state, key ed25519.PrivateKey) 
 	b, _ := json.MarshalIndent(out, "", "  ")
 	fmt.Println(string(b))
 	return nil
+}
+
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

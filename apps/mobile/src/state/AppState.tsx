@@ -5,6 +5,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState as RNAppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ApiClient, ApiError, Balance, Model, NetworkStatus, User } from '../core/api';
+import { pinnedNetworkKey, refreshCoordinators } from '../core/coordinators';
 import { defaultSettings, loadSettings, saveSettings, secureTokenStore, Settings, enforceRetention } from '../native/storage';
 import { configureBackground } from '../native/background';
 import { snapshot, DeviceSnapshot } from '../native/device';
@@ -80,6 +81,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     setDevice(await snapshot().catch(() => null));
     const tasks: Promise<unknown>[] = [
+      pinnedNetworkKey(api, {
+        get: () => AsyncStorage.getItem(`collective.network-key.v1:${api.primaryUrl}`),
+        set: (k) => AsyncStorage.setItem(`collective.network-key.v1:${api.primaryUrl}`, k),
+      }).then((k) => refreshCoordinators(api, k)).catch(() => undefined),
       api.networkStatus().then((n) => { setNetwork(n); setNetworkError(null); })
         .catch((e) => { setNetwork(null); setNetworkError(e instanceof ApiError ? e.message : 'Network status unavailable'); }),
       api.models().then((m) => { setModels(m); setModelsError(null); void AsyncStorage.setItem(MODELS_CACHE, JSON.stringify(m)); })

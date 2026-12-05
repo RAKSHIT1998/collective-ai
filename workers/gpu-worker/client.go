@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/collective-ai/collective/network/protocol"
@@ -17,10 +20,66 @@ import (
 // Client talks to the coordinator. Every request after registration is
 // signed with the worker's Ed25519 key; the coordinator never sees the key.
 type Client struct {
-	Base     string
+	Base     string // the configured coordinator; used until others are known
 	HTTP     *http.Client
 	WorkerID string
 	Key      ed25519.PrivateKey
+
+	mu    sync.Mutex
+	bases []string // coordinators discovered over p2p (verified records)
+	cur   int
+}
+
+// SetBases replaces the coordinators the client may use. The configured Base
+// stays first unless it is absent from a non-empty discovered list.
+func (c *Client) SetBases(urls []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	prev := c.current()
+	c.bases = append([]string{c.Base}, without(urls, c.Base)...)
+	c.cur = 0
+	for i, b := range c.bases {
+		if b == prev {
+			c.cur = i
+		}
+	}
+}
+
+// Bases lists the coordinators the client knows, current first.
+func (c *Client) Bases() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.bases) == 0 {
+		return []string{c.Base}
+	}
+	return append([]string{c.bases[c.cur]}, without(c.bases, c.bases[c.cur])...)
+}
+
+func (c *Client) current() string {
+	if len(c.bases) == 0 {
+		return c.Base
+	}
+	return c.bases[c.cur]
+}
+
+// failover moves to the next known coordinator after a transport error.
+func (c *Client) failover(from string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.bases) > 1 && c.bases[c.cur] == from {
+		c.cur = (c.cur + 1) % len(c.bases)
+		slog.Warn("coordinator unreachable; failing over", "from", from, "to", c.bases[c.cur])
+	}
+}
+
+func without(list []string, drop string) []string {
+	var out []string
+	for _, s := range list {
+		if s != drop && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // APIError is a non-2xx coordinator response.
@@ -42,7 +101,43 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, signe
 			return 0, err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
+	// On a transport error, try each other known coordinator once. They share
+	// state, so any of them can serve any request. Every try is signed afresh:
+	// nonces are single-use across the whole network.
+	c.mu.Lock()
+	tries := max(1, len(c.bases))
+	c.mu.Unlock()
+	var status int
+	var err error
+	for i := 0; i < tries; i++ {
+		c.mu.Lock()
+		base := c.current()
+		c.mu.Unlock()
+		var transport bool
+		status, transport, err = c.once(ctx, base, method, path, body, out, signed)
+		if !transport || ctx.Err() != nil {
+			return status, err
+		}
+		c.failover(base)
+	}
+	return status, err
+}
+
+func (c *Client) once(ctx context.Context, base, method, path string, body []byte, out any, signed bool) (int, bool, error) {
+	status, err := c.send(ctx, base, method, path, body, out, signed)
+	var te *transportError
+	if errors.As(err, &te) {
+		return status, true, te.err
+	}
+	return status, false, err
+}
+
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+
+func (c *Client) send(ctx context.Context, base, method, path string, body []byte, out any, signed bool) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
@@ -58,7 +153,12 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, signe
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, &transportError{err}
+	}
+	if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable {
+		// A proxy in front of a dead coordinator: treat like unreachable.
+		resp.Body.Close()
+		return resp.StatusCode, &transportError{fmt.Errorf("coordinator %s returned %d", base, resp.StatusCode)}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

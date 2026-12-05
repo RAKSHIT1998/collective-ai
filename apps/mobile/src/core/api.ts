@@ -1,6 +1,8 @@
 // Typed client for the Collective AI coordinator. Platform-free: storage and
 // streaming transport are injected so the same code runs on device and in Node.
 
+import type { SignedCoordinatorRecord } from './verify';
+
 export interface Tokens {
   access_token: string;
   refresh_token: string;
@@ -123,14 +125,38 @@ export interface ApiOptions {
 }
 
 export class ApiClient {
-  readonly baseUrl: string;
+  /** The configured coordinator. */
+  readonly primaryUrl: string;
+  private urls: string[];
+  private cur = 0;
+  /** The coordinator currently in use (changes on failover). */
+  get baseUrl(): string {
+    return this.urls[this.cur];
+  }
+  /** Every coordinator this client may use, current first. */
+  get coordinators(): string[] {
+    return [this.urls[this.cur], ...this.urls.filter((_, i) => i !== this.cur)];
+  }
+  /** Replaces the alternates (already verified) behind the configured coordinator. */
+  setAlternates(urls: string[]): void {
+    const current = this.baseUrl;
+    this.urls = [this.primaryUrl, ...urls.map((u) => u.replace(/\/+$/, '')).filter((u) => u !== this.primaryUrl)];
+    this.cur = Math.max(0, this.urls.indexOf(current));
+  }
+  /** Moves to the next coordinator; returns false when there is no other. */
+  failover(from: string): boolean {
+    if (this.urls.length < 2 || this.baseUrl !== from) return this.urls.length > 1;
+    this.cur = (this.cur + 1) % this.urls.length;
+    return true;
+  }
   private tokens: TokenStore;
   private fetchImpl: typeof fetch;
   private refreshing: Promise<Tokens | null> | null = null;
   private onSignedOut?: () => void;
 
   constructor(o: ApiOptions) {
-    this.baseUrl = o.baseUrl.replace(/\/+$/, '');
+    this.primaryUrl = o.baseUrl.replace(/\/+$/, '');
+    this.urls = [this.primaryUrl];
     this.tokens = o.tokens;
     this.fetchImpl = o.fetchImpl ?? fetch;
     this.onSignedOut = o.onSignedOut;
@@ -165,20 +191,27 @@ export class ApiClient {
   }
 
   private async raw<T>(method: string, path: string, body: unknown, token: string | null, headers: Record<string, string> = {}): Promise<T> {
-    let res: Response;
-    try {
-      res = await this.fetchImpl(this.baseUrl + path, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...headers,
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    } catch (e) {
-      throw new ApiError(0, 'network_error', 'Can’t reach Collective AI. Check your connection.');
+    let res: Response | undefined;
+    // Coordinators share state, so on a network error any other known
+    // coordinator can answer. Writes carry idempotency keys where it matters.
+    for (let tries = 0; !res && tries < this.urls.length; tries++) {
+      const base = this.baseUrl;
+      try {
+        res = await this.fetchImpl(base + path, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...headers,
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        if ((res.status === 502 || res.status === 503) && this.failover(base)) res = undefined;
+      } catch (e) {
+        if (!this.failover(base)) break;
+      }
     }
+    if (!res) throw new ApiError(0, 'network_error', 'Can’t reach Collective AI. Check your connection.');
     const rid = res.headers.get('X-Request-Id') ?? undefined;
     if (res.status === 204) return undefined as T;
     const text = await res.text();
@@ -238,6 +271,8 @@ export class ApiClient {
     this.request('POST', '/v1/consents', { consent_type, granted, policy_version, source });
 
   // ---------------------------------------------------------------- network & models
+  /** Signed coordinator records from the p2p directory (verify before use). */
+  coordinatorDirectory = () => this.raw<{ data: SignedCoordinatorRecord[]; p2p_enabled: boolean }>('GET', '/v1/network/coordinators', undefined, null);
   networkStatus = () => this.raw<NetworkStatus>('GET', '/v1/network/status', undefined, null);
   networkInfo = () => this.raw<{ coordinator_public_key: string; key_id: string }>('GET', '/v1/network/info', undefined, null);
   models = async () => (await this.raw<{ data: Model[] }>('GET', '/v1/models', undefined, null)).data;
