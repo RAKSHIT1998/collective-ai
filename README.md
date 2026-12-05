@@ -172,4 +172,5 @@ for them.
 
 ## License
 
-No license has been chosen yet, so all rights are reserved by default.
+[MIT](LICENSE). Model weights downloaded at runtime keep their own licenses
+(for example, Qwen2.5 is Apache-2.0).

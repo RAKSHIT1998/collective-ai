@@ -42,5 +42,6 @@
     "bundle": "expo export --platform android --platform ios --output-dir dist",
     "prebuild": "expo prebuild --clean"
   },
-  "private": true
+  "private": true,
+  "license": "MIT"
 }
