@@ -1,61 +1,158 @@
 # Collective AI
 
-A private AI assistant that runs on your phone, with an optional network of
-contributor-run computers for heavier requests — and an OpenAI-compatible API
-on top of the same network.
+A private AI assistant that runs on your phone, backed by an optional network
+of computers (and phones) that people choose to contribute, with an
+OpenAI-compatible API on top of the same network.
 
-- **apps/mobile** — Expo / React Native app: on-device models (llama.rn),
-  shared inference with explicit consent, honest "where did this run" labels,
-  resumable streams, and foreground-only phone contribution (charging + Wi-Fi
-  by default).
-- **apps/web** — Next.js console: developer portal and network admin.
-- **backend** — Go coordinator: auth, devices, workers, models, scheduler,
-  inference jobs, credits ledger, metering, admin, audit.
-- **workers/gpu-worker** — Go worker wrapping llama.cpp; outbound-only,
-  Ed25519 identity, signed leases.
-- **network/protocol** — shared signing and message types.
-- **network/p2p** — libp2p discovery of coordinators (private DHT, signed records).
+> **Status: early development, not production-ready.** Payments don't exist,
+> nothing has been published to an app store, and the app hasn't yet been run
+> on a physical phone. What works, what is only compiled and what isn't built
+> is listed honestly in **[docs/STATUS.md](docs/STATUS.md)**.
 
-What actually works today, what is only compiled, and what isn't built yet is
-in **[docs/STATUS.md](docs/STATUS.md)**.
+## How it works
 
-## Privacy in one paragraph
+```
+ ┌──────────────┐  HTTPS (signed manifests,     ┌────────────────────┐
+ │  Mobile app  │  resumable SSE streams)       │    Coordinator     │
+ │  on-device   │ ────────────────────────────▶ │  auth · scheduler  │
+ │  llama.rn    │                               │  jobs · credits    │
+ └──────────────┘                               │  PostgreSQL+Redis  │
+        ▲  phones can also work for the network └─────────┬──────────┘
+        │  (opt-in, foreground, charging, Wi-Fi)          │ signed leases
+        │                                                 ▼ (workers dial out)
+ ┌──────┴───────┐   libp2p private DHT:          ┌────────────────────┐
+ │ Other        │◀─ coordinators find each   ──▶ │   GPU/CPU worker   │
+ │ coordinators │   other; workers fail over     │  llama.cpp, Ed25519│
+ └──────────────┘                                └────────────────────┘
+```
 
-On-device chats never leave the phone. Shared requests are encrypted in
-transit but **not end-to-end encrypted**: the contributor's machine must read
-the prompt to answer it. Shared mode is off by default, needs recorded
-consent, can be disabled per conversation, and its content can be erased.
-See [docs/security/threat-model.md](docs/security/threat-model.md).
+1. **On-device first.** Chats marked "device only" run locally with llama.rn
+   and never leave the phone.
+2. **Shared when you allow it.** Heavier requests can go to the network. The
+   coordinator picks a worker (phones first when enabled, then servers), signs
+   a lease, and streams the answer back. Every answer says where it ran.
+3. **Contributors earn credits.** Workers prove their identity with Ed25519
+   signatures on every request; the credits ledger is zero-sum and audited.
+4. **Peer-to-peer discovery.** Coordinators publish signed records on a
+   private libp2p DHT, so workers and apps aren't tied to one fixed URL and
+   survive the loss of a coordinator.
+
+## Privacy, plainly
+
+- On-device chats never leave the phone.
+- Shared requests are encrypted in transit but **not end-to-end encrypted**:
+  the contributor's machine has to read the prompt to answer it.
+- Shared mode is off by default, needs recorded consent, can be turned off per
+  conversation, and its stored content can be erased.
+- Phone contribution is off by default and only runs while the app is open,
+  charging, on Wi-Fi and above a battery floor. There is no hidden background
+  computation.
+
+Details: [threat model](docs/security/threat-model.md).
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `apps/mobile` | Expo / React Native app: on-device models, shared chat, model library, privacy centre, contribution |
+| `apps/web` | Next.js console: developer portal (API keys, usage) and network admin |
+| `backend` | Go coordinator: auth, devices, workers, models, scheduler, inference jobs, credits, metering, admin, audit |
+| `workers/gpu-worker` | Go worker wrapping llama.cpp's `llama-server`; outbound-only, Ed25519 identity |
+| `network/protocol` | Shared message types and signing rules |
+| `network/p2p` | libp2p coordinator discovery (private DHT, signed records) |
+| `infrastructure` | Dockerfiles and Docker Compose |
+| `scripts` | Setup, end-to-end test, simulation, security checks |
+| `docs` | Architecture, API, protocol, security, operations, status |
 
 ## Quick start
 
-Requirements: Go 1.24+ (the toolchain auto-upgrades to the pinned 1.27.4),
-Node 22, Docker, and cmake/g++ to build llama.cpp.
+Requirements: Go 1.26+ (the pinned toolchain 1.27.4 downloads automatically),
+Node 22, Docker, and cmake and a C++ compiler to build llama.cpp.
 
 ```bash
-make setup                                 # .env with random secrets
-make infra-up                              # postgres + redis
-make dev                                   # coordinator on :8080
+make setup        # creates .env with random secrets (never overwrites an existing one)
+make infra-up     # PostgreSQL + Redis in Docker
+make dev          # coordinator on http://localhost:8080
 ```
 
-In another terminal, contribute a worker and run an end-to-end check:
+In a second terminal, run a worker and check the whole path end to end:
 
 ```bash
-make worker-llama                          # build llama-server once
+make worker-llama                                 # build llama-server once
 eval "$(make -s worker-token EMAIL=you@example.com)"
-make worker-run                            # downloads + verifies the model
-make e2e
-# optional: also test the phone-worker code (llama-server stands in for llama.rn)
-make phone-runtime &                       # serves the verified model on :8091
-LIVE_LLAMA_URL=http://127.0.0.1:8091 make e2e
+make worker-run                                   # downloads and verifies the model
+make e2e                                          # live test through coordinator and worker
 ```
 
-Mobile: `cp apps/mobile/.env.example apps/mobile/.env`, set the coordinator
-URL, then create a development build (`npx expo prebuild` and run with
-Android Studio/Xcode, or EAS) — llama.rn doesn't run in Expo Go — and
-`make mobile-start`. Web console: `make web-dev` → http://localhost:3000.
+Use the API like OpenAI's (create a key in the web console first):
 
-`make help` lists every command; see [docs/commands.md](docs/commands.md).
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $COLLECTIVE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"qwen2.5-0.5b-instruct-q4_k_m","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+### Web console
+
+```bash
+make web-dev      # http://localhost:3000
+```
+
+| Developer portal | Admin overview |
+|---|---|
+| ![Developer portal](docs/screenshots/web-developer.png) | ![Admin overview](docs/screenshots/web-admin-overview.png) |
+
+### Mobile app
+
+llama.rn needs a development build; it doesn't run in Expo Go.
+
+```bash
+cp apps/mobile/.env.example apps/mobile/.env   # set EXPO_PUBLIC_COORDINATOR_URL
+make mobile-start                               # Metro for a dev build
+```
+
+To build an installable Android APK (arm64), with the Android SDK, NDK 27.1
+and JDK 17 installed:
+
+```bash
+cd apps/mobile && npx expo prebuild --platform android
+cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+The APK is debug-signed, for sideloading and testing only. Release builds
+block plain HTTP, so point the app at an HTTPS coordinator.
+
+### Peer-to-peer (optional)
+
+Set these on each coordinator (see [docs/p2p.md](docs/p2p.md)):
+
+```
+PUBLIC_URL=https://coord-a.example.com
+P2P_LISTEN=/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1
+P2P_BOOTSTRAP=/dns4/coord-b.example.com/tcp/4001/p2p/12D3KooW...
+```
+
+and `COLLECTIVE_BOOTSTRAP_PEERS` on workers.
+
+## Testing
+
+| Command | What it runs |
+|---|---|
+| `make lint` | gofmt, go vet, TypeScript checks |
+| `make test` | Go and Jest unit tests |
+| `make integration-test` | Coordinator tests against PostgreSQL (wipes `TEST_DATABASE_URL`) |
+| `make e2e` | Live test against a running coordinator and worker |
+| `make sim` | Fleet simulation: 8 simulated phones, 2 coordinators, one killed mid-run |
+| `make security-check` | Secret scan, Go vulnerability scan, npm audit |
+
+`make help` lists every command; see also [docs/commands.md](docs/commands.md).
+
+## Known limitations
+
+- Not fully decentralised yet: one PostgreSQL, one Redis and one network
+  signing key. Jobs still travel over HTTPS; NAT traversal is untested.
+- Never run on a physical phone or emulator, and never on a GPU (CPU only).
+- Payments, push notifications and background contribution aren't built.
 
 ## Documentation
 
@@ -64,4 +161,15 @@ Android Studio/Xcode, or EAS) — llama.rn doesn't run in Expo Go — and
 [Worker protocol](docs/protocol.md) · [Database](docs/database.md) ·
 [Security](docs/security/threat-model.md) ·
 [Mobile background](docs/mobile/background.md) ·
-[Operations](docs/operations.md) · [Simulation](docs/simulation.md) · [P2P](docs/p2p.md) · [Status](docs/STATUS.md)
+[Operations](docs/operations.md) · [Simulation](docs/simulation.md) ·
+[P2P](docs/p2p.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
+
+## Security
+
+Please report vulnerabilities privately to the maintainer rather than in a
+public issue. Never commit `.env` files or keys; `make security-check` scans
+for them.
+
+## License
+
+No license has been chosen yet, so all rights are reserved by default.
