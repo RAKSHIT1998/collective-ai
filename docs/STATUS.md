@@ -1,0 +1,120 @@
+# Status report — 2026-12-05
+
+Legend. **Verified**: exercised end to end against real running components
+(real model, real network calls). **Tested**: covered by automated tests that
+pass. **Implemented**: code exists and compiles/bundles but was not run on its
+target (for example, on a physical phone). **In progress**: partially built.
+**Blocked**: cannot proceed without something outside this environment.
+**Not started**.
+
+## First target
+
+> A question sent from a phone, processed by a GPU server via the coordinator,
+> streamed back to the phone.
+
+**Partially verified.** These were verified:
+
+- The app's own networking code (`apps/mobile/src/core`, run in Node by
+  `make e2e`) registered, verified the signed manifest, submitted a shared job,
+  dropped the stream mid-answer, resumed, and got output identical to the
+  server's.
+- The coordinator and an independently running worker processed it with
+  llama.cpp and Qwen2.5-0.5B, at about 46 tok/s and 250 ms TTFT.
+
+What is not verified:
+
+- **No physical phone or emulator was available** here, so the React Native
+  UI and llama.rn on-device inference have been compiled, but not run on a
+  device. Both platforms' Hermes bundles build.
+- **No GPU was available**: the worker ran llama.cpp on CPU. The CUDA build
+  path (`make worker-llama CUDA=1`, CUDA Docker build args) is untested.
+
+## Product A — mobile app
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| Onboarding (7 steps, recorded consent, shared off by default) | Implemented | Typechecks and bundles; consent API tested |
+| Chat: streaming, markdown + code copy, stop, regenerate, edit, copy | Implemented | Streaming client verified live; UI not run on device |
+| Conversation history: list, rename, delete, retention | Implemented | Device-only storage |
+| Per-conversation privacy (device only / shared allowed) | Tested | Routing unit tests; coordinator refuses jobs for `local_only` conversations (integration test) |
+| Routing that never switches silently | Tested | `decideRoute` unit tests |
+| Model library: signed manifest + SHA-256, RAM/storage checks | Implemented | Manifest verification tested live from the app client; device download not run |
+| Local inference (llama.rn) | Implemented | Typechecks against llama.rn 0.13 types; needs a dev build on a device |
+| Shared inference with honest source labels | Verified | Live e2e: `source.execution=shared`, worker kind and region |
+| Stream resume after disconnect / app restart | Verified | Live e2e: abort at a delta, resume from seq |
+| Background: OS-scheduled checks + local notification | Implemented | Not run on device. iOS limits are stated in-app and in `docs/mobile/background.md` |
+| Push notifications (APNs/FCM) | Blocked | Needs Apple/Google credentials |
+| Privacy centre incl. server-side content erasure | Tested | Erasure endpoint integration-tested |
+| Profile: credits ledger, settings, sign out, delete account | Implemented | APIs tested |
+| Contribute: enroll a server with consent, real worker stats | Implemented | Consent gate and token flow verified via CLI and API |
+| Phone as a worker | Not started | The app says so explicitly; nothing runs in the background |
+| Subscription / ad-preference UI | Not started (by design) | Payments don't exist. The UI says no plan can be bought and no ads are shown |
+
+## Product B — contributor system
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| Worker registration (Ed25519 proof, single-use token, consent) | Tested + verified | Integration tests; live registrations |
+| Signed requests, nonce replay protection, clock skew | Tested | Integration test covers forgery, replay and skew |
+| Go worker with llama.cpp (CPU) | Verified | Served all live jobs |
+| CUDA / NVIDIA | Implemented | No GPU here; `nvidia-smi` detection plus a CUDA build flag |
+| Docker image (non-root, read-only, no caps) | Verified | Built here; a containerised worker served a real job through compose |
+| Bare-metal installer (hardened systemd) | Implemented | Dry-run checked; not installed on a host |
+| Contributor dashboard with measured stats | Implemented (app) / Verified (web admin) | Web console screenshots in `docs/screenshots/` |
+
+## Product C — network
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| Coordinator modules: auth, devices, workers, models, scheduler, inference, credits, metering, admin, audit | Tested | 13 integration tests and unit tests pass |
+| Job lifecycle with leases, fencing, retries, idempotency, expiry, cancel | Tested | Integration tests incl. lease expiry → other worker, stale-worker fencing, retry limit |
+| Capability scheduler (filters, scoring, tiers) | Tested | Unit tests plus an integration test for hot-worker exclusion |
+| Resumable SSE | Verified | Live |
+| Credits: holds, zero-sum settlement, append-only ledger, self-dealing | Tested | Integration tests |
+| libp2p / QUIC / relays | Not started | ADR-002 explains why outbound HTTPS comes first |
+| GPU fallback when no mobile workers | Tested | Tiering logic; mobile workers don't exist yet |
+
+## Product D — developer platform
+
+| Feature | Status | Evidence / notes |
+|---|---|---|
+| API keys (hashed, per-key rate limits) | Tested | |
+| `/v1/chat/completions` (streaming, strict params) | Verified | `make e2e` streams a real answer |
+| Usage reporting | Implemented | Web developer page shows live data |
+| Docs | Implemented | `docs/api/` |
+
+## Web console
+
+| Feature | Status | Notes |
+|---|---|---|
+| Developer portal | Verified | Driven with Playwright against the live coordinator |
+| Admin: overview, workers, jobs (no content), models, users, credits, audit | Verified | Overview and workers screenshotted with live data; actions require reasons and are audited |
+
+## Monetization
+
+| Feature | Status | Notes |
+|---|---|---|
+| Internal credits + metering + pricing per model | Tested | Real accounting, no money |
+| Payments, subscriptions, top-ups | Not started | Requires a payment provider account. Spending money and creating paid resources were out of scope by instruction |
+| Ads | Not started | Never inside AI responses (policy, also stated in-app) |
+| Enterprise, compute marketplace, model hosting, partner/financial dashboards | Not started | Deliberately deferred until payments and accounting work, per the brief |
+
+## Developer experience
+
+| Item | Status | Notes |
+|---|---|---|
+| Makefile (all requested targets) | Verified | Each target run locally; `infra-*` and `compose-*` run via the same compose file on alternate ports |
+| `.env.example` (root, worker, mobile, web) | Implemented | `setup` never overwrites an existing `.env` |
+| Docker Compose | Verified | Postgres, Redis, coordinator and worker brought up and used |
+| CI (`.github/workflows/ci.yml`) | Implemented | actionlint-clean; it has not run on GitHub (nothing was pushed) |
+| security-check | Verified | No secrets; govulncheck clean after the Go 1.27.4 + dependency upgrades; npm: 3 moderate advisories in Expo build tooling (minimatch), fixed only by a future Expo release |
+| production-check | Tested | Correctly refuses the dev configuration; unit-tested |
+
+## Known issues
+
+- Commit `574e17e` contains a small Redis `dump.rdb` (rate-limit/nonce
+  scratch data, no secrets). It is untracked from `763d24f` onward. Nothing
+  has been pushed, so history can still be rewritten if wanted.
+- The coordinator signing key has no rotation procedure; workers pin it.
+- Thermal state on phones is not readable through Expo. It is treated as OK
+  and load failures are surfaced instead.

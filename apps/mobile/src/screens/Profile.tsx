@@ -123,7 +123,7 @@ export function Profile() {
           <View style={{ height: space.sm }} />
           <Button title="Delete account" variant="danger" onPress={() => Alert.alert(
             'Delete your account?',
-            'This permanently deletes your account, shared request history, devices, workers and API keys from the coordinator. Chats stored only on this phone are kept until you delete them in Privacy.',
+            'Your sign-in details are anonymised, the text of your shared requests and server-side conversations is deleted, and your devices, workers and API keys are revoked. Credit and usage records are kept without content for accounting. Chats stored only on this phone stay until you delete them in Privacy.',
             [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
               try {
                 await app.api.deleteAccount();

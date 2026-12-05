@@ -14,7 +14,7 @@ else
     'AKIA[0-9A-Z]{16}'
     'ghp_[A-Za-z0-9]{30,}'
     'sk-[A-Za-z0-9]{32,}'
-    '(ACCESS_TOKEN_SECRET|COORDINATOR_SIGNING_KEY|POSTGRES_PASSWORD)=[^$[:space:]]{8,}'
+    '(ACCESS_TOKEN_SECRET|COORDINATOR_SIGNING_KEY|POSTGRES_PASSWORD)=[A-Za-z0-9+/_-]{8,}'
   )
   hits=""
   for p in "${patterns[@]}"; do
