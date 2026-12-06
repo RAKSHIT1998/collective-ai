@@ -29,16 +29,17 @@ type lockedJob struct {
 	ConversationID              *string
 	APIKeyID                    *string
 	StartedAt, FirstTokenAt     *time.Time
+	VerifiesJobID               *string // set on a spot-check copy
 }
 
 // lockForWorker locks the job and checks the caller holds its current lease.
 func lockForWorker(ctx context.Context, tx pgx.Tx, jobID, workerID string, fencing int64) (*lockedJob, error) {
 	var j lockedJob
 	err := tx.QueryRow(ctx, `SELECT id, user_id, status, model_id, assigned_worker_id::text, lease_epoch, max_tokens, attempts, max_attempts,
-		octet_length(output_text), request, conversation_id::text, api_key_id::text, started_at, first_token_at
+		octet_length(output_text), request, conversation_id::text, api_key_id::text, started_at, first_token_at, verifies_job_id::text
 		FROM inference_jobs WHERE id::text=$1 FOR UPDATE`, jobID).
 		Scan(&j.ID, &j.UserID, &j.Status, &j.ModelID, &j.AssignedWorker, &j.Epoch, &j.MaxTokens, &j.Attempts, &j.MaxAttempts,
-			&j.OutputLen, &j.Request, &j.ConversationID, &j.APIKeyID, &j.StartedAt, &j.FirstTokenAt)
+			&j.OutputLen, &j.Request, &j.ConversationID, &j.APIKeyID, &j.StartedAt, &j.FirstTokenAt, &j.VerifiesJobID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, httpx.E(404, "job_not_found", "job not found")
 	}
@@ -214,6 +215,7 @@ func (s *Service) Complete(ctx context.Context, workerID, ownerID, jobID string,
 	default:
 		return httpx.Invalid("finish_reason", "finish_reason must be stop or length")
 	}
+	spotChecked := false
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		j, err := lockForWorker(ctx, tx, jobID, workerID, c.FencingToken)
 		if err != nil {
@@ -242,8 +244,21 @@ func (s *Service) Complete(ctx context.Context, workerID, ownerID, jobID string,
 			return err
 		}
 		cost := credits.Pricing{InputPerMTok: pin, OutputPerMTok: pout}.Cost(prompt, completion)
-		st, err := credits.Settle(ctx, tx, j.ID, j.UserID, ownerID, cost, s.Cfg.WorkerRewardBPS)
+		var st credits.Settlement
+		if j.VerifiesJobID != nil {
+			// A spot-check copy: compare before the status change wipes it,
+			// and the platform (not the requester) pays the verifier.
+			if err := judgeCopy(ctx, tx, j.ID, *j.VerifiesJobID, workerID); err != nil {
+				return err
+			}
+			st, err = payVerifier(ctx, tx, j.ID, ownerID, cost, s.Cfg.WorkerRewardBPS)
+		} else {
+			st, err = credits.Settle(ctx, tx, j.ID, j.UserID, ownerID, cost, s.Cfg.WorkerRewardBPS)
+		}
 		if err != nil {
+			return err
+		}
+		if spotChecked, err = s.maybeSpotCheck(ctx, tx, j, workerID, ownerID, st); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE inference_jobs SET status='COMPLETED', completed_at=now(), updated_at=now(), finish_reason=$2,
@@ -293,6 +308,9 @@ func (s *Service) Complete(ctx context.Context, workerID, ownerID, jobID string,
 	})
 	if err == nil {
 		s.Hub.Publish(ctx, "job:"+jobID)
+		if spotChecked {
+			s.Hub.Publish(ctx, "scheduler")
+		}
 	}
 	return err
 }

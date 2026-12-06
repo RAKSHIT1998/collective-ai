@@ -5,7 +5,7 @@
 | Data | Who can read it |
 |---|---|
 | On-device chats | Only the phone. Never uploaded. |
-| Shared prompts/answers | TLS in transit; the **assigned worker must read them** (not end-to-end encrypted); stored by the coordinator for the user's history until erased (`/v1/me/shared-content/erase`) or account deletion. Admin APIs do not return content. |
+| Shared prompts/answers | TLS in transit; the **assigned worker must read them** (not end-to-end encrypted); for a sampled temperature-0 job a second worker also reads them, and that copy is wiped once it finishes (`docs/verification.md`); stored by the coordinator for the user's history until erased (`/v1/me/shared-content/erase`) or account deletion. Admin APIs do not return content. |
 | Passwords | Argon2id hashes only. |
 | Access/refresh tokens, API keys | Refresh tokens and API keys stored as SHA-256; app tokens in the OS keystore. |
 | Worker/device private keys | Generated and kept on the worker/device. The coordinator stores public keys only. |
@@ -15,7 +15,9 @@
 
 - **Malicious worker** returns garbage or inflates usage → token counts
   bounded by the coordinator; output capped; measured reliability lowers
-  ranking; owners can be suspended/revoked; self-dealing earns nothing.
+  ranking; owners can be suspended/revoked; self-dealing earns nothing;
+  a sample of temperature-0 jobs is re-run on another owner's worker and
+  mismatches lower reliability and alert admins (`docs/verification.md`).
   *Residual:* a worker can return low-quality text or retain prompts — this is
   disclosed to users; there is no verifiable-compute guarantee.
 - **Replayed / forged worker requests** → Ed25519 signatures, ±60 s window,

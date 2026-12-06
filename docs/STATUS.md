@@ -82,7 +82,7 @@ What is not verified:
 
 | Feature | Status | Evidence / notes |
 |---|---|---|
-| Coordinator modules: auth, devices, workers, models, scheduler, inference, credits, metering, admin, audit | Tested | 19 integration tests and unit tests pass |
+| Coordinator modules: auth, devices, workers, models, scheduler, inference, credits, metering, admin, audit | Tested | 20 integration tests and unit tests pass |
 | Job lifecycle with leases, fencing, retries, idempotency, expiry, cancel | Tested | Integration tests incl. lease expiry → other worker, stale-worker fencing, retry limit |
 | Capability scheduler (filters, scoring, tiers) | Tested | Unit tests plus an integration test for hot-worker exclusion |
 | Resumable SSE | Verified | Live |
@@ -118,6 +118,7 @@ What is not verified:
 | Feature | Status | Notes |
 |---|---|---|
 | Internal credits + metering + pricing per model | Tested | Real accounting, no money |
+| Spot-check verification of workers' answers (`VERIFY_SAMPLE_PERCENT`) | Verified | Integration test (honest passes, junk fails, copy wiped, zero-sum); live: 10/10 copies on a separate llama.cpp worker matched exactly. Only temperature-0 jobs; see `docs/verification.md` |
 | Earnings view (per device, per day, per model) in the app's Contribute tab and the web console | Verified (web), compiled (app) | Integration test checks totals against the ledger and owner isolation; live against the fleet simulation the web page showed 50 credits over 30 jobs, equal to the ledger (`docs/screenshots/web-earnings.png`). The app card typechecks; not run on a phone |
 | Payments, subscriptions, top-ups | Not started | Requires a payment provider account. Spending money and creating paid resources were out of scope by instruction |
 | Ads | Not started | Never inside AI responses (policy, also stated in-app) |

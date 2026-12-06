@@ -411,6 +411,13 @@ func (s *Server) eraseSharedContent(w http.ResponseWriter, r *http.Request) erro
 	}
 	defer tx.Rollback(r.Context())
 	const terminal = `status IN ('COMPLETED','FAILED','CANCELLED','EXPIRED')`
+	// Queued spot-check copies of the caller's jobs are cancelled, which wipes
+	// them (migration 0003). A copy already running on a worker is wiped when
+	// it finishes and its check is marked inconclusive.
+	if _, err := tx.Exec(r.Context(), `UPDATE inference_jobs SET status='CANCELLED', completed_at=now(), updated_at=now()
+		WHERE status='QUEUED' AND verifies_job_id IN (SELECT id FROM inference_jobs WHERE user_id=$1)`, uid); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(r.Context(), `DELETE FROM job_events WHERE type='delta' AND job_id IN
 		(SELECT id FROM inference_jobs WHERE user_id=$1 AND `+terminal+`)`, uid); err != nil {
 		return err

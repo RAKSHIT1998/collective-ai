@@ -19,6 +19,7 @@ interface Worker {
   max_concurrency: number; active_jobs: number; thermal_state: string; last_heartbeat_at: string | null; jobs_completed: number; jobs_failed: number;
   leases_expired: number; observed_tokens_per_sec: number; observed_ttft_ms: number; reliability: number; models: string[]; credits_earned: number;
   hardware?: { runtime?: string; accelerators?: string[] | null } | null;
+  verifications_passed?: number; verifications_failed?: number;
 }
 interface Job { id: string; status: string; model: string; user_id: string; worker_id: string | null; attempts: number; prompt_tokens: number; completion_tokens: number; credits_charged: number; error: string | null; created_at: string; duration_ms: number }
 interface Model { id: string; name: string; publisher: string; license: string; status: string; size_bytes: number; price_input_per_mtok: number; price_output_per_mtok: number; online_workers: number; commercial_use: boolean }
@@ -87,7 +88,7 @@ function WorkersTab() {
       <Err e={err ?? w.error} />
       <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
         <table>
-          <thead><tr><th>Worker</th><th>Status</th><th>Load</th><th>Thermal</th><th>Done / failed / expired</th><th>Reliability</th><th>tok/s</th><th>TTFT</th><th>Heartbeat</th><th /></tr></thead>
+          <thead><tr><th>Worker</th><th>Status</th><th>Load</th><th>Thermal</th><th>Done / failed / expired</th><th>Reliability</th><th title="Spot checks by other owners' workers: passed / failed">Checks</th><th>tok/s</th><th>TTFT</th><th>Heartbeat</th><th /></tr></thead>
           <tbody>
             {(w.data?.data ?? []).map((x) => (
               <tr key={x.id}>
@@ -97,6 +98,7 @@ function WorkersTab() {
                 <td><Status value={x.thermal_state || 'unknown'} /></td>
                 <td>{x.jobs_completed} / {x.jobs_failed} / {x.leases_expired}</td>
                 <td>{(x.reliability * 100).toFixed(0)}%</td>
+                <td>{x.verifications_passed ?? 0} / {x.verifications_failed ? <span className="badge bad">{x.verifications_failed}</span> : 0}</td>
                 <td>{x.observed_tokens_per_sec ? x.observed_tokens_per_sec.toFixed(1) : '—'}</td>
                 <td>{x.observed_ttft_ms ? `${Math.round(x.observed_ttft_ms)} ms` : '—'}</td>
                 <td>{fmt.ago(x.last_heartbeat_at)}</td>
@@ -107,7 +109,7 @@ function WorkersTab() {
                 </td>
               </tr>
             ))}
-            {w.data && w.data.data.length === 0 ? <tr><td colSpan={10} className="faint">No workers registered.</td></tr> : null}
+            {w.data && w.data.data.length === 0 ? <tr><td colSpan={11} className="faint">No workers registered.</td></tr> : null}
           </tbody>
         </table>
       </div>

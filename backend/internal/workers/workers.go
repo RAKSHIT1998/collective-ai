@@ -261,6 +261,9 @@ type Worker struct {
 	Models          []string        `json:"models"`
 	CreditsEarned   int64           `json:"credits_earned"`
 	CreatedAt       time.Time       `json:"created_at"`
+	// Spot checks of this worker's answers by other owners' workers.
+	VerificationsPassed int `json:"verifications_passed"`
+	VerificationsFailed int `json:"verifications_failed"`
 }
 
 const workerCols = `w.id, w.owner_user_id, w.kind, w.name, w.region, w.status,
@@ -268,13 +271,15 @@ const workerCols = `w.id, w.owner_user_id, w.kind, w.name, w.region, w.status,
 	(SELECT count(*) FROM inference_jobs j WHERE j.assigned_worker_id=w.id AND j.status IN ('ASSIGNED','ACCEPTED','RUNNING')),
 	w.hardware, w.thermal_state, w.last_heartbeat_at, w.jobs_completed, w.jobs_failed, w.leases_expired, w.observed_tps,
 	w.observed_ttft_ms, ARRAY(SELECT m.slug FROM worker_models wm JOIN models m ON m.id=wm.model_id WHERE wm.worker_id=w.id ORDER BY m.slug),
-	(SELECT COALESCE(sum(u.worker_reward),0) FROM usage_records u WHERE u.worker_id=w.id), w.created_at`
+	(SELECT COALESCE(sum(u.worker_reward),0) FROM usage_records u WHERE u.worker_id=w.id), w.created_at,
+	w.verifications_passed, w.verifications_failed`
 
 func scanWorker(r pgx.Row) (Worker, error) {
 	var w Worker
 	err := r.Scan(&w.ID, &w.OwnerUserID, &w.Kind, &w.Name, &w.Region, &w.Status, &w.Online, &w.Accepting, &w.MaxConcurrency,
 		&w.ActiveJobs, &w.Hardware, &w.ThermalState, &w.LastHeartbeatAt, &w.JobsCompleted, &w.JobsFailed, &w.LeasesExpired,
-		&w.ObservedTPS, &w.ObservedTTFTMS, &w.Models, &w.CreditsEarned, &w.CreatedAt)
+		&w.ObservedTPS, &w.ObservedTTFTMS, &w.Models, &w.CreditsEarned, &w.CreatedAt,
+		&w.VerificationsPassed, &w.VerificationsFailed)
 	bad := w.JobsFailed + w.LeasesExpired
 	w.Reliability = float64(w.JobsCompleted+1) / float64(w.JobsCompleted+bad+2)
 	return w, err

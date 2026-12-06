@@ -80,6 +80,8 @@ type Service struct {
 	Models *models.Registry
 	Hub    *notify.Hub
 	Now    func() time.Time
+	// VerifyRoll overrides the spot-check dice (0..99) in tests.
+	VerifyRoll func() int
 }
 
 func (s *Service) now() time.Time {

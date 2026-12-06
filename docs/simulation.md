@@ -100,4 +100,6 @@ scaled, centrally operated* network:
 Moving towards real decentralisation needs (a) replicated state or a
 consensus-backed ledger, (b) multiple independent signers or verifiable
 results, (c) moving jobs onto peer-to-peer transport and (d) a way to check workers' output
-without trusting them. None of these is built.
+without trusting them. Only (d) is started: spot checks re-run a sample of
+deterministic jobs on a second, independent worker (`docs/verification.md`);
+that still trusts the verifier and the coordinator.

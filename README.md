@@ -33,6 +33,8 @@ OpenAI-compatible API on top of the same network.
    a lease, and streams the answer back. Every answer says where it ran.
 3. **Contributors earn credits.** Workers prove their identity with Ed25519
    signatures on every request; the credits ledger is zero-sum and audited.
+   Contributors see their earnings per device, day and model, and a sample
+   of answers is spot-checked on another owner's worker.
 4. **Phone GPUs.** Phones run models on their GPU where they can (Metal on
    iPhone, OpenCL on Adreno 700+ with the Q4_0 "(GPU)" models), falling back
    to the CPU. `SCHEDULER_MOBILE_ONLY=true` runs the network on phones alone.
@@ -47,7 +49,9 @@ OpenAI-compatible API on top of the same network.
 
 - On-device chats never leave the phone.
 - Shared requests are encrypted in transit but **not end-to-end encrypted**:
-  the contributor's machine has to read the prompt to answer it.
+  the contributor's machine has to read the prompt to answer it. A small
+  sample of temperature-0 requests is also re-run on a second contributor's
+  machine to check the work ([verification](docs/verification.md)).
 - Shared mode is off by default, needs recorded consent, can be turned off per
   conversation, and its stored content can be erased.
 - Phone contribution is off by default and only runs while the app is open,
@@ -168,7 +172,7 @@ and `COLLECTIVE_BOOTSTRAP_PEERS` on workers.
 [Security](docs/security/threat-model.md) ·
 [Mobile background](docs/mobile/background.md) · [Phone GPUs](docs/mobile/phone-gpu.md) ·
 [Operations](docs/operations.md) · [Simulation](docs/simulation.md) ·
-[P2P](docs/p2p.md) · [Community](docs/community.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
+[P2P](docs/p2p.md) · [Community](docs/community.md) · [Verification](docs/verification.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
 
 ## Security
 

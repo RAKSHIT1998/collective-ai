@@ -35,9 +35,12 @@ type Config struct {
 	LeaseTTL              time.Duration
 	HeartbeatTTL          time.Duration
 	MaxAttempts           int
-	TrustProxyHeaders     bool
-	RateLimitPerMinute    int
-	PolicyVersion         string
+	// VerifySamplePercent of paid, temperature-0 jobs are re-run on another
+	// owner's worker and compared (VERIFY_SAMPLE_PERCENT, 0 turns it off).
+	VerifySamplePercent int
+	TrustProxyHeaders   bool
+	RateLimitPerMinute  int
+	PolicyVersion       string
 
 	// Peer-to-peer layer (optional; off when P2PListen is empty).
 	PublicURL    string   // this coordinator's public HTTPS URL, published in its signed record
@@ -129,6 +132,10 @@ func Load() (*Config, error) {
 		errs = append(errs, errors.New("JOB_MAX_ATTEMPTS must be 1..10"))
 	}
 	c.MaxAttempts = int(n)
+	if n, err = envInt("VERIFY_SAMPLE_PERCENT", 5); err != nil || n < 0 || n > 100 {
+		errs = append(errs, errors.New("VERIFY_SAMPLE_PERCENT must be 0..100"))
+	}
+	c.VerifySamplePercent = int(n)
 	if n, err = envInt("RATE_LIMIT_PER_MINUTE", 120); err != nil || n < 1 {
 		errs = append(errs, errors.New("RATE_LIMIT_PER_MINUTE must be positive"))
 	}
