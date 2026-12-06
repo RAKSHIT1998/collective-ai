@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,5 +60,24 @@ func TestSeedDerivesTheSameBots(t *testing.T) {
 	}
 	if pa.Equal(pc) || pa.Equal(po) {
 		t.Fatal("different seed or bot gave the same key")
+	}
+}
+
+func TestDefaultBotsAreValidAndLabelled(t *testing.T) {
+	ids, handles := map[string]bool{}, map[string]bool{}
+	for _, b := range DefaultBots {
+		if ids[b.ID] || handles[b.Handle] {
+			t.Fatalf("duplicate bot %s / @%s", b.ID, b.Handle)
+		}
+		ids[b.ID], handles[b.Handle] = true, true
+		if !cp.IsHandle(b.Handle) {
+			t.Errorf("@%s is not a valid username", b.Handle)
+		}
+		if !strings.HasPrefix(b.About, "Automated account") {
+			t.Errorf("%s: About must say it is automated", b.ID)
+		}
+		if len(b.Feeds) == 0 || len(b.Interests) > cp.MaxInterests {
+			t.Errorf("%s: needs feeds and at most %d interests", b.ID, cp.MaxInterests)
+		}
 	}
 }

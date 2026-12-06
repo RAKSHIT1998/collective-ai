@@ -105,6 +105,61 @@ var DefaultBots = []Bot{
 			{URL: "https://www.youtube.com/feeds/videos.xml?channel_id=UCNye-wNBqNL5ZzHSJj3l8Bg", Source: "Al Jazeera English on YouTube", Tags: []string{"video", "news"}},
 			{URL: "https://www.youtube.com/feeds/videos.xml?channel_id=UCLA_DiR1FfKNvjuUpBHmylQ", Source: "NASA on YouTube", Tags: []string{"video", "space"}},
 		}},
+	{ID: "india", Handle: "indianews", Name: "India News", Interests: []string{"news", "india"},
+		About: "Automated account: headlines from India from public news feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.thehindu.com/news/national/feeder/default.rss", Source: "The Hindu", Tags: []string{"india", "news"}},
+			{URL: "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml", Source: "BBC News", Tags: []string{"india", "news"}},
+		}},
+	{ID: "cricket", Handle: "cricketnews", Name: "Cricket", Interests: []string{"cricket", "sports"},
+		About: "Automated account: cricket headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.espncricinfo.com/rss/content/story/feeds/0.xml", Source: "ESPNcricinfo", Tags: []string{"cricket"}},
+			{URL: "https://feeds.bbci.co.uk/sport/cricket/rss.xml", Source: "BBC Sport", Tags: []string{"cricket"}},
+		}},
+	{ID: "ai", Handle: "ainews", Name: "AI News", Interests: []string{"ai", "tech"},
+		About: "Automated account: artificial intelligence headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", Source: "The Verge", Tags: []string{"ai"}},
+			{URL: "https://www.technologyreview.com/feed/", Source: "MIT Technology Review", Tags: []string{"ai", "tech"}},
+		}},
+	{ID: "space", Handle: "spacenews", Name: "Space", Interests: []string{"space", "science"},
+		About: "Automated account: space and astronomy headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.nasa.gov/news-release/feed/", Source: "NASA", Tags: []string{"space"}},
+			{URL: "https://www.space.com/feeds/all", Source: "Space.com", Tags: []string{"space"}},
+		}},
+	{ID: "gaming", Handle: "gamingnews", Name: "Gaming", Interests: []string{"gaming"},
+		About: "Automated account: video game headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.polygon.com/rss/index.xml", Source: "Polygon", Tags: []string{"gaming"}},
+			{URL: "https://www.eurogamer.net/feed", Source: "Eurogamer", Tags: []string{"gaming"}},
+		}},
+	{ID: "health", Handle: "healthnews", Name: "Health", Interests: []string{"health", "science"},
+		About: "Automated account: health headlines from public feeds, with a link to each source. Not medical advice.",
+		Feeds: []Feed{
+			{URL: "https://feeds.bbci.co.uk/news/health/rss.xml", Source: "BBC News", Tags: []string{"health"}},
+		}},
+	{ID: "climate", Handle: "climatenews", Name: "Climate & Environment", Interests: []string{"climate", "environment"},
+		About: "Automated account: climate and environment headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.theguardian.com/environment/rss", Source: "The Guardian", Tags: []string{"climate"}},
+		}},
+	{ID: "travel", Handle: "travelfeed", Name: "Travel", Interests: []string{"travel", "photography"},
+		About: "Automated account: travel stories from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.theguardian.com/travel/rss", Source: "The Guardian", Tags: []string{"travel"}},
+		}},
+	{ID: "food", Handle: "foodfeed", Name: "Food", Interests: []string{"food"},
+		About: "Automated account: food and recipe stories from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.theguardian.com/food/rss", Source: "The Guardian", Tags: []string{"food"}},
+		}},
+	{ID: "crypto", Handle: "cryptonews", Name: "Crypto", Interests: []string{"crypto", "finance"},
+		About: "Automated account: cryptocurrency headlines from public feeds, with a link to each source. Not financial advice.",
+		Feeds: []Feed{
+			{URL: "https://www.coindesk.com/arc/outboundfeeds/rss/", Source: "CoinDesk", Tags: []string{"crypto"}},
+		}},
 }
 
 // Item is one headline.
