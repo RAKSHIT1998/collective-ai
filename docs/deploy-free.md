@@ -80,6 +80,8 @@ after 30 days.
    - Publish directory: `apps/web/out`
    - Environment variable `NEXT_PUBLIC_COORDINATOR_URL`: the relay's URL
      from step 2 (the web app's default relay).
+   - Environment variable `NEXT_PUBLIC_SITE_URL`: the static site's own URL,
+     so link previews (Open Graph and X cards) point at the right image.
 
 `STATIC_EXPORT=1` makes `next build` write plain files. The Content
 Security Policy, which a server sends as a header, goes into a `<meta>` tag

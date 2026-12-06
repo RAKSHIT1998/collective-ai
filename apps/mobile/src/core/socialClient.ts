@@ -291,6 +291,13 @@ export class SocialClient {
     return this.toItems(await this.pool.events(`/v1/relay/feed?authors=${q(pubkey)}${before ? `&before=${before}` : ''}`));
   }
 
+  /** One post by id (a repost resolves to its original), or null if no relay has it. */
+  async postById(eventId: string): Promise<FeedItem | null> {
+    if (!/^[0-9a-f]{64}$/.test(eventId)) return null;
+    const evs = (await this.pool.events(`/v1/relay/events?ids=${eventId}`)).filter((e) => e.id === eventId);
+    return (await this.toItems(evs))[0] ?? null;
+  }
+
   async replies(eventId: string): Promise<FeedItem[]> {
     const evs = (await this.pool.events(`/v1/relay/events/${eventId}/replies`)).filter((e) => e.reply_to === eventId);
     return (await this.toItems(evs)).reverse();

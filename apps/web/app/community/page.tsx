@@ -15,6 +15,7 @@ import {
 } from '@/lib/community';
 import { COORDINATOR } from '@/lib/api';
 import { REPO, GlobeHero } from '@/lib/fx';
+import { postUrl } from '@/lib/share';
 import { AuthCard, RecoveryCode, Wordmark } from '@/lib/auth';
 import { Icon, IconName } from '@/lib/icons';
 import { ThemeSwitch, useTheme } from '@/lib/theme';
@@ -107,6 +108,17 @@ function VideoCard({ id, thumb, social, title }: { id: string; thumb?: string; s
   );
 }
 
+/** Shares a public link to a post (the phone's share sheet, or the clipboard). */
+async function sharePost(id: string, text: string, toast: (s: string) => void) {
+  const url = postUrl(id);
+  const title = text.split('\n')[0].slice(0, 80) || 'A post on Collective';
+  try {
+    if (navigator.share) { await navigator.share({ title, url }); return; }
+    await navigator.clipboard.writeText(url);
+    toast('Link copied');
+  } catch (e) { if ((e as Error)?.name !== 'AbortError') toast(url); }
+}
+
 function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
   item: FeedItem; stats?: Stats; social: SocialClient; onPerson: (k: string) => void; onTag: (t: string) => void;
   onChanged: () => void; toast: (s: string) => void;
@@ -153,6 +165,7 @@ function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
         <button className={`ig-icon ${stats?.my_repost ? 'rp' : ''}`} aria-label={stats?.my_repost ? 'Undo repost' : 'Repost'}
           onClick={() => act(() => (stats?.my_repost ? social.remove(stats.my_repost) : social.repost(shown.event.id)), stats?.my_repost ? 'Repost removed' : 'Reposted to your followers')}><Icon name="repost" /></button>
         {stats?.reposts ? <span style={{ color: 'var(--fx-faint)', fontSize: 13 }}>{stats.reposts}</span> : null}
+        <button className="ig-icon" style={{ marginLeft: 'auto' }} aria-label="Share" onClick={() => void sharePost(shown.event.id, body.text, toast)}><Icon name="share" /></button>
       </div>
       <div className="ig-likes">{hearts === 1 ? '1 like' : `${hearts} likes`}</div>
       {(body.images.length || yt) && body.text ? <div className="ig-cap"><b onClick={() => onPerson(shown.author.pubkey)}>{name}</b><RichText text={body.text} onTag={onTag} /></div> : null}
