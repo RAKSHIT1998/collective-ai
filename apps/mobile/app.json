@@ -3,7 +3,7 @@
     "name": "Collective AI",
     "slug": "collective-ai",
     "scheme": "collectiveai",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -34,7 +34,7 @@
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
-      "versionCode": 4
+      "versionCode": 5
     },
     "plugins": [
       "expo-secure-store",
