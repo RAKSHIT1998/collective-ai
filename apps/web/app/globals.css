@@ -453,3 +453,14 @@ html[data-theme="light"] .ig .fx-item .ph { background: #f4f4f4; }
 .ig-public-prof b { font-size: 18px; }
 .ig-public-prof .h { color: var(--fx-muted); font-size: 14px; margin-top: 2px; }
 .ig-public-bio { margin: 12px 0 4px; white-space: pre-wrap; }
+
+/* On-device AI */
+.ai-wrap { position: relative; display: inline-flex; }
+.ai-menu { position: absolute; right: 0; bottom: 100%; z-index: 20; display: flex; flex-direction: column; min-width: 170px; padding: 6px; border-radius: 12px; background: var(--fx-panel-solid); border: 1px solid var(--fx-line); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.ai-menu button { text-align: left; padding: 9px 12px; border: 0; background: none; color: var(--fx-text); border-radius: 8px; cursor: pointer; font: inherit; font-size: 14px; }
+.ai-menu button:hover { background: var(--fx-line); }
+.ai-out { margin: 4px 12px 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--fx-line); font-size: 14px; }
+.ai-tag { display: flex; align-items: center; gap: 6px; color: var(--fx-faint); font-size: 12px; margin-bottom: 4px; }
+.ai-text { white-space: pre-wrap; }
+.ai-wait { color: var(--fx-dim); }
+.ai-err { color: #e5484d; }

@@ -20,6 +20,7 @@ import { AuthCard, RecoveryCode, Wordmark } from '@/lib/auth';
 import { Icon, IconName } from '@/lib/icons';
 import { ThemeSwitch, useTheme } from '@/lib/theme';
 import { Avatar, Img, Modal, RichText, ago, errText, nameOf, toJpeg, useInterval } from '@/lib/communityUi';
+import { AiButton } from '@/lib/ai/AiTools';
 import { EditInterests, MarketView, PayRequest, WalletView } from '@/lib/communityViews';
 
 type Tab = 'home' | 'explore' | 'market' | 'wallet' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
@@ -30,14 +31,14 @@ const NAV: { k: Tab | 'create'; ico: IconName; label: string }[] = [
 ];
 
 /** Opens the Create dialog (optionally as a reply) and tells feeds to refresh after a post. */
-const CreateCtx = createContext<{ open: (reply?: { id: string; name: string }) => void; version: number }>({ open: () => {}, version: 0 });
+const CreateCtx = createContext<{ open: (reply?: { id: string; name: string; text?: string }) => void; version: number }>({ open: () => {}, version: 0 });
 
 // ---------------------------------------------------------------- composer & posts
 
-function Composer({ placeholder, onSend, maxPhotos = 4, compact }: {
-  placeholder: string; onSend: (text: string, photos: Uint8Array[]) => Promise<void>; maxPhotos?: number; compact?: boolean;
+function Composer({ placeholder, onSend, maxPhotos = 4, compact, initial = '' }: {
+  placeholder: string; onSend: (text: string, photos: Uint8Array[]) => Promise<void>; maxPhotos?: number; compact?: boolean; initial?: string;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initial);
   const [photos, setPhotos] = useState<{ bytes: Uint8Array; url: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -159,7 +160,9 @@ function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
         <button className={`ig-icon ${stats?.my_repost ? 'rp' : ''}`} aria-label={stats?.my_repost ? 'Undo repost' : 'Repost'}
           onClick={() => act(() => (stats?.my_repost ? social.remove(stats.my_repost) : social.repost(shown.event.id)), stats?.my_repost ? 'Repost removed' : 'Reposted to your followers')}><Icon name="repost" /></button>
         {stats?.reposts ? <span style={{ color: 'var(--fx-faint)', fontSize: 13 }}>{stats.reposts}</span> : null}
-        <button className="ig-icon" style={{ marginLeft: 'auto' }} aria-label="Share" onClick={() => void sharePost(shown.event.id, body.text, toast)}><Icon name="share" /></button>
+        <span style={{ marginLeft: 'auto' }} />
+        <AiButton text={body.text} onReply={(t) => create.open({ id: shown.event.id, name, text: t })} />
+        <button className="ig-icon" aria-label="Share" onClick={() => void sharePost(shown.event.id, body.text, toast)}><Icon name="share" /></button>
       </div>
       <div className="ig-likes">{hearts === 1 ? '1 like' : `${hearts} likes`}</div>
       {(body.images.length || yt) && body.text ? <div className="ig-cap"><b onClick={() => onPerson(shown.author.pubkey)} title={shown.author.profile?.bot ? 'Automated account: posts headlines from public feeds' : undefined}>{name}</b><RichText text={body.text} onTag={onTag} /></div> : null}
@@ -781,7 +784,7 @@ export default function CommunityPage() {
   const [dmPeer, setDmPeer] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [trending, setTrending] = useState<{ tag: string; posts: number }[]>([]);
-  const [creating, setCreating] = useState<{ reply?: { id: string; name: string } } | null>(null);
+  const [creating, setCreating] = useState<{ reply?: { id: string; name: string; text?: string } } | null>(null);
   const [version, setVersion] = useState(0);
   const theme = useTheme();
   useEffect(() => { captureInvite(); setId(loadIdentity()); setHandleState(loadHandle()); }, []);
@@ -803,7 +806,7 @@ export default function CommunityPage() {
     void social.loadProfiles([social.me], true).catch(() => {});
     if (!loadHandle()) void accountOf(social.pool, social.me).then((e) => { if (e?.channel) setHandle(e.channel); }).catch(() => {});
   }, [social, setHandle]);
-  const ctx = useMemo(() => ({ open: (reply?: { id: string; name: string }) => setCreating({ reply }), version }), [version]);
+  const ctx = useMemo(() => ({ open: (reply?: { id: string; name: string; text?: string }) => setCreating({ reply }), version }), [version]);
 
   const go = (t: Tab) => { setTab(t); setPerson(null); if (t !== 'messages') setDmPeer(null); window.scrollTo({ top: 0 }); };
   const openPerson = (k: string) => { setPerson(k); setTab('profile'); window.scrollTo({ top: 0 }); };
@@ -902,7 +905,8 @@ export default function CommunityPage() {
         {creating ? (
           <Modal title={creating.reply ? `Reply to ${creating.reply.name}` : 'Create new post'} onClose={() => setCreating(null)}>
             <div className="row" style={{ gap: 10, marginBottom: 10 }}><Avatar a={meAuthor} size={32} /><b>{handle ?? nameOf(meAuthor)}</b></div>
-            <Composer placeholder={creating.reply ? 'Write a reply…' : 'Write a caption, add photos. #tags work'} onSend={async (t, p) => {
+            {creating.reply?.text ? <p className="ai-tag" style={{ margin: '0 0 8px' }}>Suggested by on-device AI. Edit it to make it yours.</p> : null}
+            <Composer initial={creating.reply?.text} placeholder={creating.reply ? 'Write a reply…' : 'Write a caption, add photos. #tags work'} onSend={async (t, p) => {
               try { await social.post(t, p, creating.reply?.id); setCreating(null); toast('Shared to your relays'); setVersion((v) => v + 1); } catch (e) { toast(errText(e)); throw e; }
             }} />
             <p style={{ color: 'var(--fx-faint)', fontSize: 12, margin: '12px 0 0' }}>Posts are public and signed with your key. Only you can delete them.</p>

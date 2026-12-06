@@ -21,3 +21,4 @@ sim-results/
 .coordinator-p2p.key
 releases/
 .newsbot/
+apps/web/public/ort/

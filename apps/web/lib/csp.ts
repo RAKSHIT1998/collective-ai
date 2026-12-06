@@ -11,7 +11,10 @@ export function contentSecurityPolicy(asMeta = false): string {
     "img-src 'self' data: blob:",
     "style-src 'self' 'unsafe-inline'",
     // Next's runtime needs inline bootstrap scripts; no third-party scripts.
-    `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}`,
+    // 'wasm-unsafe-eval' lets the on-device AI compile its WebAssembly runtime
+    // (served from this site, /ort/); it does not allow JavaScript eval.
+    `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}`,
+    "worker-src 'self'",
     // Video links in posts play in YouTube's privacy-enhanced player.
     'frame-src https://www.youtube-nocookie.com',
     ...(asMeta ? [] : ["frame-ancestors 'none'"]),
