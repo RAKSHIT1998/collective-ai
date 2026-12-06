@@ -449,3 +449,7 @@ html[data-theme="light"] .ig .fx-item .ph { background: #f4f4f4; }
 .ig-public-top a { text-decoration: none; color: inherit; }
 .ig-public-top .ig-btn { width: auto; padding: 8px 16px; margin: 0; color: #fff; }
 .ig-public-h { font-size: 15px; margin: 24px 0 8px; }
+.ig-public-prof { display: flex; gap: 16px; align-items: center; }
+.ig-public-prof b { font-size: 18px; }
+.ig-public-prof .h { color: var(--fx-muted); font-size: 14px; margin-top: 2px; }
+.ig-public-bio { margin: 12px 0 4px; white-space: pre-wrap; }

@@ -9,7 +9,9 @@ import type { CommunityIdentity } from '@core/community';
 import { fingerprint, newIdentity } from '@core/community';
 import {
   claimAccount, handleProblem, isHandleFree, logIn, normaliseHandle, passwordProblem, recoverAccount,
+  lookupAccounts,
 } from '@core/account';
+import { clearInvite, invitedBy } from './share';
 import { accountRelays, importBackup, relayPool, makeClient, random, relayUrls, saveHandle, saveIdentity } from './community';
 import { errText } from './communityUi';
 import { InterestPicker } from './communityViews';
@@ -116,6 +118,7 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
     body = (
       <form onSubmit={(e) => { e.preventDefault(); if (!signupProblem && free !== false) setStep(2); }}>
         <p className="ig-sub">Join the free network. No email or phone number.</p>
+        {invitedBy() ? <p className="ig-fine">Invited by <b>@{invitedBy()}</b>: you’ll follow them when you join.</p> : null}
         <div className="ig-field">
           <input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="Username" aria-label="Username" autoComplete="username" autoCapitalize="none" maxLength={25} />
           {h.length >= 3 ? <span className={handleProblem(h) || free === false ? 'bad' : free ? 'ok' : ''}>{handleProblem(h) ? '✕' : free === null ? '…' : free ? '✓' : '✕'}</span> : null}
@@ -138,6 +141,12 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
           const c = await claimAccount(relays, id, h, pw, random);
           const social = makeClient(id);
           try { await social.setProfile(name.trim() || h, ''); if (interests.length) await social.setInterests(interests); } catch { /* the profile can be published later */ }
+          // Joined from someone's invite link: follow them, so the feed isn't empty.
+          const ref = invitedBy();
+          if (ref && ref !== h) {
+            try { const inviter = (await lookupAccounts(relays, ref))[0]?.pubkey; if (inviter) await social.setFollowing(inviter, true); } catch { /* following can be done later */ }
+          }
+          clearInvite();
           setMade({ id, code: c }); setStep(3);
         });
       }}>

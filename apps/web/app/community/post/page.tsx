@@ -4,32 +4,13 @@
 // and its signature checked in this browser, like everything else.
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { newIdentity, parsePost } from '@core/community';
+import { newIdentity } from '@core/community';
 import type { FeedItem } from '@core/socialClient';
 import { SocialClient } from '@core/socialClient';
 import { loadIdentity, random, relayPool } from '@/lib/community';
 import { Wordmark } from '@/lib/auth';
-import { Avatar, Img, RichText, ago, errText, nameOf } from '@/lib/communityUi';
-
-function ReadOnlyPost({ item, social }: { item: FeedItem; social: SocialClient }) {
-  const shown = item.original ?? item;
-  const body = parsePost(shown.event.content);
-  return (
-    <article className="ig-post">
-      <div className="ig-head">
-        <Avatar a={shown.author} size={32} />
-        <div className="who">
-          <b title={shown.author.profile?.bot ? 'Automated account: posts headlines from public feeds' : undefined}>{nameOf(shown.author)}</b>
-                    <span> · {ago(shown.event.created_at)}</span>
-        </div>
-      </div>
-      {body.images.length ? (
-        <div className="ig-media">{body.images.map((h) => <div key={h}><Img load={() => social.image(h)} alt="Photo" /></div>)}</div>
-      ) : null}
-      {body.text ? <div className="ig-text"><RichText text={body.text} onTag={() => { window.location.href = '/community/'; }} /></div> : null}
-    </article>
-  );
-}
+import { errText, nameOf } from '@/lib/communityUi';
+import { ReadOnlyPost } from '@/lib/publicView';
 
 export default function PublicPost() {
   // Reading needs no account: a throwaway key that never publishes.

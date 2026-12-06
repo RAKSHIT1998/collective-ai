@@ -15,7 +15,7 @@ import {
 } from '@/lib/community';
 import { COORDINATOR } from '@/lib/api';
 import { REPO, GlobeHero } from '@/lib/fx';
-import { postUrl } from '@/lib/share';
+import { captureInvite, inviteUrl, postUrl, profileUrl, shareLink } from '@/lib/share';
 import { AuthCard, RecoveryCode, Wordmark } from '@/lib/auth';
 import { Icon, IconName } from '@/lib/icons';
 import { ThemeSwitch, useTheme } from '@/lib/theme';
@@ -110,13 +110,8 @@ function VideoCard({ id, thumb, social, title }: { id: string; thumb?: string; s
 
 /** Shares a public link to a post (the phone's share sheet, or the clipboard). */
 async function sharePost(id: string, text: string, toast: (s: string) => void) {
-  const url = postUrl(id);
-  const title = text.split('\n')[0].slice(0, 80) || 'A post on Collective';
-  try {
-    if (navigator.share) { await navigator.share({ title, url }); return; }
-    await navigator.clipboard.writeText(url);
-    toast('Link copied');
-  } catch (e) { if ((e as Error)?.name !== 'AbortError') toast(url); }
+  const msg = await shareLink(postUrl(id), text.split('\n')[0].slice(0, 80) || 'A post on Collective');
+  if (msg) toast(msg);
 }
 
 function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
@@ -348,6 +343,8 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
             {me ? <>
               <button className="fx-btn small ghost" onClick={() => setEdit(true)}>Edit profile</button>
               <button className="fx-btn small ghost" onClick={() => setEditInterests(true)}>Interests</button>
+              {username ? <button className="fx-btn small" onClick={async () => { const m = await shareLink(inviteUrl(username), 'Join me on Collective'); if (m) toast(m === 'Link copied' ? 'Invite link copied: friends who join with it follow you' : m); }}>Invite friends</button> : null}
+              <button className="ig-icon" onClick={async () => { const m = await shareLink(profileUrl(username ?? pubkey), `${nameOf(author)} on Collective`); if (m) toast(m); }} aria-label="Share profile"><Icon name="share" /></button>
               <button className="ig-icon" onClick={onSettings} aria-label="Settings"><Icon name="menu" /></button>
             </> : <>
               <button className={`fx-btn small ${following ? 'ghost' : ''}`} onClick={async () => {
@@ -355,6 +352,7 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
               }}>{following ? 'Following' : 'Follow'}</button>
               <button className="fx-btn small ghost" onClick={() => onMessage(pubkey)}>Message</button>
               {p?.wallet ? <button className="fx-btn small ghost" onClick={() => onPay({ to: p.wallet!, note: nameOf(author) })}>Pay</button> : null}
+              <button className="ig-icon" onClick={async () => { const m = await shareLink(profileUrl(username ?? pubkey), `${nameOf(author)} on Collective`); if (m) toast(m); }} aria-label="Share profile"><Icon name="share" /></button>
             </>}
           </div>
           <div className="counts">
@@ -786,7 +784,7 @@ export default function CommunityPage() {
   const [creating, setCreating] = useState<{ reply?: { id: string; name: string } } | null>(null);
   const [version, setVersion] = useState(0);
   const theme = useTheme();
-  useEffect(() => { setId(loadIdentity()); setHandleState(loadHandle()); }, []);
+  useEffect(() => { captureInvite(); setId(loadIdentity()); setHandleState(loadHandle()); }, []);
   const social = useMemo(() => (id ? makeClient(id) : null), [id]);
   // Publish this device's message key (and rotate it daily) so people can send it forward-secret messages.
   // Each hour: the day's message key, and putting back this person's own
