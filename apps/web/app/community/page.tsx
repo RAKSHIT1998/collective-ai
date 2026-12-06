@@ -14,93 +14,16 @@ import {
 } from '@/lib/community';
 import { COORDINATOR } from '@/lib/api';
 import { Mesh, Nav } from '@/lib/fx';
+import { Avatar, Img, Modal, RichText, ago, errText, nameOf, toJpeg, useInterval } from '@/lib/communityUi';
+import { EditInterests, InterestPicker, MarketView, PayRequest, WalletView } from '@/lib/communityViews';
 
-type Tab = 'home' | 'explore' | 'discover' | 'messages' | 'groups' | 'profile' | 'relays';
+type Tab = 'foryou' | 'home' | 'explore' | 'market' | 'wallet' | 'discover' | 'messages' | 'groups' | 'profile' | 'relays';
 const TABS: { k: Tab; ico: string; label: string; sm?: boolean }[] = [
-  { k: 'home', ico: '⌂', label: 'Home' }, { k: 'explore', ico: '◎', label: 'Explore' }, { k: 'discover', ico: '♥', label: 'Discover' },
-  { k: 'messages', ico: '✉', label: 'Messages' }, { k: 'groups', ico: '◈', label: 'Groups' }, { k: 'profile', ico: '◉', label: 'Profile' },
+  { k: 'foryou', ico: '✦', label: 'For you' }, { k: 'home', ico: '⌂', label: 'Following', sm: true }, { k: 'explore', ico: '◎', label: 'Explore' },
+  { k: 'market', ico: '⇄', label: 'Market' }, { k: 'wallet', ico: '⛓', label: 'Wallet' }, { k: 'discover', ico: '♥', label: 'Discover', sm: true },
+  { k: 'messages', ico: '✉', label: 'Messages' }, { k: 'groups', ico: '◈', label: 'Groups', sm: true }, { k: 'profile', ico: '◉', label: 'Profile' },
   { k: 'relays', ico: '⌬', label: 'Relays', sm: true },
 ];
-
-const errText = (e: unknown) => (e as Error)?.message ?? 'Something went wrong.';
-const ago = (sec: number) => {
-  const d = Math.max(0, Date.now() / 1000 - sec);
-  if (d < 60) return 'now';
-  if (d < 3600) return `${Math.floor(d / 60)}m`;
-  if (d < 86400) return `${Math.floor(d / 3600)}h`;
-  return new Date(sec * 1000).toLocaleDateString();
-};
-const nameOf = (a: { profile: { name: string } | null }) => a.profile?.name ?? 'Unknown';
-
-/** Re-encodes a picked image as a JPEG under the relays' limit (drops metadata). */
-async function toJpeg(file: File): Promise<Uint8Array> {
-  const bmp = await createImageBitmap(file);
-  for (const [side, q] of [[1280, 0.8], [960, 0.7], [720, 0.6]] as const) {
-    const s = Math.min(1, side / Math.max(bmp.width, bmp.height));
-    const cv = document.createElement('canvas');
-    cv.width = Math.round(bmp.width * s); cv.height = Math.round(bmp.height * s);
-    cv.getContext('2d')!.drawImage(bmp, 0, 0, cv.width, cv.height);
-    const blob: Blob | null = await new Promise((r) => cv.toBlob(r, 'image/jpeg', q));
-    if (blob && blob.size <= 500 * 1024) return new Uint8Array(await blob.arrayBuffer());
-  }
-  throw new Error('That image is too large to share.');
-}
-
-function useInterval(fn: () => void, ms: number) {
-  const ref = useRef(fn);
-  ref.current = fn;
-  useEffect(() => {
-    const t = setInterval(() => { if (document.visibilityState === 'visible') ref.current(); }, ms);
-    return () => clearInterval(t);
-  }, [ms]);
-}
-
-function Avatar({ a, size = 42 }: { a: Author; size?: number }) {
-  const hue = parseInt(fingerprint(a.pubkey).slice(0, 4), 16) % 360;
-  return (
-    <div className="fx-av" style={{ width: size, height: size, fontSize: size * 0.42, background: `linear-gradient(135deg, hsl(${hue},80%,55%), hsl(${(hue + 60) % 360},80%,45%))` }}>
-      {nameOf(a).slice(0, 1).toUpperCase()}
-    </div>
-  );
-}
-
-function Img({ load, alt }: { load: () => Promise<Uint8Array>; alt: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let u: string | null = null;
-    load().then((b) => { u = URL.createObjectURL(new Blob([b as BlobPart], { type: 'image/jpeg' })); setUrl(u); }).catch(() => setFailed(true));
-    return () => { if (u) URL.revokeObjectURL(u); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (failed) return <div className="fx-imgs-missing" style={{ color: 'var(--fx-faint)', fontSize: 12 }}>photo unavailable</div>;
-  return url ? <img src={url} alt={alt} /> : <div style={{ aspectRatio: '4/3', borderRadius: 12, background: 'rgba(120,160,255,.06)' }} />;
-}
-
-function RichText({ text, onTag }: { text: string; onTag: (t: string) => void }) {
-  const parts = text.split(/((?:^|[^\p{L}\p{N}_])#[\p{L}\p{N}_]{1,32})/u);
-  return (
-    <p className="body">
-      {parts.map((p, i) => {
-        const m = p.match(/^([^#]*)#([\p{L}\p{N}_]{1,32})$/u);
-        return m ? <span key={i}>{m[1]}<a href="#" onClick={(e) => { e.preventDefault(); onTag(m[2].toLowerCase()); }}>#{m[2]}</a></span> : <span key={i}>{p}</span>;
-      })}
-    </p>
-  );
-}
-
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="fx-modal" onClick={onClose} role="dialog" aria-label={title}>
-      <div className="fx-panel fx-edge" onClick={(e) => e.stopPropagation()}>
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
-          <strong style={{ fontSize: 18 }}>{title}</strong>
-          <button className="fx-btn small ghost" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------- composer & posts
 
@@ -171,7 +94,7 @@ function PostCard({ item, stats, social, onPerson, onTag, onReply, onChanged, to
           <Avatar a={shown.author} />
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="meta"><b onClick={() => onPerson(shown.author.pubkey)}>{nameOf(shown.author)}</b> · <span className="fx-mono">{fingerprint(shown.author.pubkey)}</span> · {ago(shown.event.created_at)}{shown.event.reply_to ? ' · reply' : ''}</div>
+          <div className="meta"><b onClick={() => onPerson(shown.author.pubkey)}>{nameOf(shown.author)}</b>{shown.author.profile?.bot ? <span className="fx-bot" title="Automated account">BOT</span> : null} · <span className="fx-mono">{fingerprint(shown.author.pubkey)}</span> · {ago(shown.event.created_at)}{shown.event.reply_to ? ' · reply' : ''}</div>
           {body.text ? <RichText text={body.text} onTag={onTag} /> : null}
           {body.images.length ? (
             <div className={`fx-imgs ${body.images.length === 1 ? 'one' : ''}`}>
@@ -319,9 +242,11 @@ function Explore({ social, onPerson, tag, setTag, toast }: { social: SocialClien
 
 // ---------------------------------------------------------------- profile
 
-function Profile({ social, pubkey, onTag, onMessage, toast, onPerson }: {
+function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay }: {
   social: SocialClient; pubkey: string; onTag: (t: string) => void; onMessage: (k: string) => void; toast: (s: string) => void; onPerson: (k: string) => void;
+  onPay: (p: PayRequest) => void;
 }) {
+  const [editInterests, setEditInterests] = useState(false);
   const me = pubkey === social.me;
   const [author, setAuthor] = useState<Author>({ pubkey, profile: null });
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
@@ -350,9 +275,17 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson }: {
           </div>
         </div>
         {author.profile?.about ? <p style={{ color: 'var(--fx-muted)', marginBottom: 0 }}>{author.profile.about}</p> : null}
+        {author.profile?.bot ? <p style={{ color: 'var(--fx-violet)', fontSize: 13 }}>🤖 Automated account: posts are generated by a program, not a person.</p> : null}
+        {author.profile?.interests?.length ? (
+          <div className="fx-interests" style={{ marginTop: 10 }}>{author.profile.interests.map((t) => <button key={t} className="fx-chip" onClick={() => onTag(t)}>#{t}</button>)}</div>
+        ) : null}
+        {author.profile?.wallet ? (
+          <p className="fx-addr" style={{ marginBottom: 0 }}>⛓ {author.profile.wallet.slice(0, 6)}…{author.profile.wallet.slice(-6)}
+            {!me ? <button className="fx-btn small ghost" style={{ marginLeft: 10 }} onClick={() => onPay({ to: author.profile!.wallet!, note: nameOf(author) })}>Pay</button> : null}</p>
+        ) : null}
         {author.profile?.discover ? <p style={{ color: 'var(--fx-violet)', fontSize: 13 }}>♥ On Discover for {author.profile.discover.intent}{author.profile.discover.area ? ` · ${author.profile.discover.area}` : ''}</p> : null}
         <div className="row" style={{ marginTop: 16 }}>
-          {me ? <button className="fx-btn small ghost" onClick={() => setEdit(true)}>Edit profile</button> : <>
+          {me ? <><button className="fx-btn small ghost" onClick={() => setEdit(true)}>Edit profile</button><button className="fx-btn small ghost" onClick={() => setEditInterests(true)}>Interests</button></> : <>
             <button className={`fx-btn small ${following ? 'ghost' : ''}`} onClick={async () => {
               try { await social.setFollowing(pubkey, !following); setFollowing(!following); toast(following ? 'Unfollowed' : 'Following: their posts are in your timeline'); setCounts(await social.followers(pubkey).catch(() => counts)); } catch (e) { toast(errText(e)); }
             }}>{following ? 'Following ✓' : 'Follow'}</button>
@@ -371,6 +304,7 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson }: {
       ) : items.length ? items.map((i) => (
         <PostCard key={i.event.id} item={i} social={social} onPerson={onPerson} onTag={onTag} onReply={() => {}} onChanged={load} toast={toast} />
       )) : <div className="fx-panel" style={{ padding: 20, color: 'var(--fx-faint)' }}>No posts yet.</div>}
+      {editInterests ? <EditInterests social={social} onClose={() => { setEditInterests(false); void load(); }} toast={toast} /> : null}
       {edit ? <EditProfile social={social} onClose={() => { setEdit(false); void load(); }} toast={toast} /> : null}
     </div>
   );
@@ -662,15 +596,16 @@ function Relays({ social, id, onForget, toast }: { social: SocialClient; id: Com
   );
 }
 
-function Onboard({ onReady }: { onReady: (id: CommunityIdentity, name?: string) => void }) {
+function Onboard({ onReady }: { onReady: (id: CommunityIdentity, name?: string, interests?: string[]) => void }) {
   const [name, setName] = useState('');
+  const [interests, setInterests] = useState<string[]>(['news', 'tech']);
   const [mode, setMode] = useState<'new' | 'import'>('new');
   const [file, setFile] = useState('');
   const [pass, setPass] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
-    <div style={{ maxWidth: 520, margin: '60px auto', padding: 20 }}>
+    <div style={{ maxWidth: 620, margin: '50px auto', padding: 20 }}>
       <div className="fx-panel fx-edge" style={{ padding: 30 }}>
         <div className="fx-kicker">◈ Enter the network</div>
         <h1 style={{ fontSize: 38, letterSpacing: '-.03em', margin: '12px 0' }}>Your key is <span className="fx-grad">your account.</span></h1>
@@ -683,8 +618,10 @@ function Onboard({ onReady }: { onReady: (id: CommunityIdentity, name?: string) 
         {mode === 'new' ? <>
           <label>Display name</label>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="What should people call you?" />
+          <label>What are you into?</label>
+          <InterestPicker value={interests} onChange={setInterests} />
           <button className="fx-btn" style={{ marginTop: 18, width: '100%', justifyContent: 'center' }} disabled={!name.trim() || busy}
-            onClick={() => { setBusy(true); onReady(createIdentity(), name.trim()); }}>{busy ? 'Generating key…' : 'Generate my key →'}</button>
+            onClick={() => { setBusy(true); onReady(createIdentity(), name.trim(), interests); }}>{busy ? 'Generating key…' : 'Generate my key →'}</button>
         </> : <>
           <label>Backup file</label>
           <input type="file" accept="application/json,.json" onChange={async (e) => setFile(await e.target.files?.[0]?.text() ?? '')} />
@@ -705,7 +642,8 @@ function Onboard({ onReady }: { onReady: (id: CommunityIdentity, name?: string) 
 
 export default function CommunityPage() {
   const [id, setId] = useState<CommunityIdentity | null | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>('home');
+  const [tab, setTab] = useState<Tab>('foryou');
+  const [pay, setPay] = useState<PayRequest | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [person, setPerson] = useState<string | null>(null);
   const [dmPeer, setDmPeer] = useState<string | null>(null);
@@ -719,6 +657,7 @@ export default function CommunityPage() {
   const openPerson = (k: string) => { setPerson(k); setTab('profile'); window.scrollTo({ top: 0 }); };
   const openTag = (t: string) => { setTag(t); setTab('explore'); setPerson(null); };
   const message = (k: string) => { setDmPeer(k); setTab('messages'); setPerson(null); };
+  const payTo = (p: PayRequest) => { setPay(p); setTab('wallet'); setPerson(null); window.scrollTo({ top: 0 }); };
 
   if (id === undefined) return <div className="fx"><Mesh /></div>;
   return (
@@ -726,9 +665,13 @@ export default function CommunityPage() {
       <Mesh />
       <Nav app />
       <div className="fx-layer">
-        {!id || !social ? <Onboard onReady={async (nid, name) => {
+        {!id || !social ? <Onboard onReady={async (nid, name, interests) => {
           if (name) {
-            try { await makeClient(nid).setProfile(name, ''); } catch (e) { toast(`Key created; profile not published yet: ${errText(e)}`); }
+            try {
+              const c = makeClient(nid);
+              await c.setProfile(name, '');
+              if (interests?.length) await c.setInterests(interests);
+            } catch (e) { toast(`Key created; profile not published yet: ${errText(e)}`); }
           }
           setId(nid);
         }} /> : (
@@ -742,13 +685,17 @@ export default function CommunityPage() {
               ))}
             </aside>
             <main style={{ padding: 0, minWidth: 0 }}>
-              {tab === 'home' ? <Feed social={social} load={() => social.home()} onPerson={openPerson} onTag={openTag} toast={toast}
+              {tab === 'foryou' ? <Feed key="foryou" social={social} load={() => social.forYou()} onPerson={openPerson} onTag={openTag} toast={toast}
+                top={<Stories social={social} toast={toast} />} empty="Nothing for your interests yet. Add interests on your profile, or post something." />
+                : tab === 'market' ? <MarketView social={social} onPerson={openPerson} onPay={payTo} toast={toast} />
+                : tab === 'wallet' ? <WalletView social={social} pay={pay} clearPay={() => setPay(null)} toast={toast} />
+                : tab === 'home' ? <Feed key="home" social={social} load={() => social.home()} onPerson={openPerson} onTag={openTag} toast={toast}
                 top={<Stories social={social} toast={toast} />} empty="Your timeline is quiet. Follow people from Explore or Discover, or post something." />
                 : tab === 'explore' ? <Explore social={social} onPerson={openPerson} tag={tag} setTag={setTag} toast={toast} />
                   : tab === 'discover' ? <DiscoverView social={social} onMessage={message} toast={toast} />
                     : tab === 'messages' ? <Messages social={social} openPeer={dmPeer} toast={toast} />
                       : tab === 'groups' ? <Groups social={social} toast={toast} />
-                        : tab === 'profile' ? <Profile key={person ?? social.me} social={social} pubkey={person ?? social.me} onTag={openTag} onMessage={message} toast={toast} onPerson={openPerson} />
+                        : tab === 'profile' ? <Profile key={person ?? social.me} social={social} pubkey={person ?? social.me} onTag={openTag} onMessage={message} toast={toast} onPerson={openPerson} onPay={payTo} />
                           : <Relays social={social} id={id} toast={toast} onForget={() => { forgetIdentity(); setId(null); }} />}
             </main>
             <aside className="fx-right" style={{ display: 'flex', flexDirection: 'column', gap: 14, position: 'sticky', top: 86, alignSelf: 'start' }}>
@@ -766,6 +713,12 @@ export default function CommunityPage() {
                   </button>
                 )) : <span style={{ color: 'var(--fx-faint)', fontSize: 13 }}>Nothing trending yet.</span>}
               </div>
+              {social.author(social.me).profile?.interests?.length ? (
+                <div className="fx-panel" style={{ padding: 18 }}>
+                  <div className="fx-kicker" style={{ marginBottom: 10 }}>Your interests</div>
+                  <div className="fx-interests">{social.author(social.me).profile!.interests!.map((t) => <button key={t} className="fx-chip" onClick={() => openTag(t)}>#{t}</button>)}</div>
+                </div>
+              ) : null}
               <div style={{ color: 'var(--fx-faint)', fontSize: 12, padding: '0 6px' }}>Every post you see was signature-checked in this browser. Open source · MIT</div>
             </aside>
           </div>

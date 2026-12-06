@@ -55,7 +55,8 @@ Rate limits are per IP and per key.
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| GET /v1/relay/info | open | Name, `pow_bits`, `upload_pow_bits`, limits, kinds, peers, `follows_network_moderation` |
+| GET /v1/relay/info | open | Name, `pow_bits`, `upload_pow_bits`, limits, kinds, peers, `follows_network_moderation`, `activity` (public events and people active in 24 h, listings), `location`, `market_categories` |
+| GET /v1/relay/market?category=&q=&before=&limit= | open | Listings for sale, newest first; `q` searches title and description (max 100 chars); unknown category is 400 `bad_category` |
 | POST /v1/relay/events | pow | Publish any signed event; 201 stored, 200 already had it |
 | GET /v1/relay/feed?authors=a,b&before= | open | Posts and reposts by these keys, newest first |
 | GET /v1/relay/explore?before= | open | Newest posts and reposts from everyone |

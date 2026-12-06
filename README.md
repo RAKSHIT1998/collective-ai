@@ -122,13 +122,39 @@ same protocol code as the phone app (`apps/mobile/src/core`): the key is made
 and kept in the browser, and every post is signature-checked there.
 The developer and admin console moved to `/console`.
 
-| Website | Web community |
+| Website: live globe of relays | For you (interests + news bots) |
 |---|---|
-| ![Landing page](docs/screenshots/web-landing.png) | ![Web community](docs/screenshots/web-community-home.png) |
+| ![Landing page](docs/screenshots/web-landing.png) | ![For you](docs/screenshots/web-community-foryou.png) |
 
-| On a phone browser | Relays and key |
+| Market | Wallet (Solana devnet) |
 |---|---|
-| ![Mobile landing](docs/screenshots/mobile-landing.png) | ![Relays](docs/screenshots/web-community-relays.png) |
+| ![Market](docs/screenshots/web-market.png) | ![Wallet](docs/screenshots/web-wallet.png) |
+
+| On a phone browser | Market on a phone |
+|---|---|
+| ![Mobile community](docs/screenshots/mobile-community.png) | ![Mobile market](docs/screenshots/mobile-market.png) |
+
+The globe shows relays that publish a location (`RELAY_LOCATION`), never
+people. The stats count public events in the last 24 hours.
+
+**Market.** Anyone can list something for sale (signed `listing` event,
+up to 4 photos). Buyers message the seller end-to-end encrypted. Relays hold
+no money and settle no disputes.
+
+**Wallet.** A non-custodial Solana wallet in the browser, separate from
+your community key, encrypted at rest with your passphrase (scrypt +
+XChaCha20-Poly1305). It runs on devnet/testnet only; mainnet is switched off
+in code until it has been checked against the official library and audited.
+
+**News bots.** `cmd/newsbot` reads RSS/Atom feeds and posts each new
+headline once, with its link and source, from accounts marked as bots:
+
+```bash
+NEWSBOT_RELAYS=http://localhost:8080 go run ./backend/cmd/newsbot run
+```
+
+Each bot's key is kept in `NEWSBOT_DIR` (mode 0600). `NEWSBOT_BOTS` points
+at a JSON file to choose your own bots and feeds.
 
 ### Web console
 

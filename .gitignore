@@ -19,3 +19,4 @@ apps/web/next-env.d.ts
 sim-results/
 .coordinator-p2p.key
 releases/
+.newsbot/

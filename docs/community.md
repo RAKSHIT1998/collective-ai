@@ -54,7 +54,17 @@ An event is one of these kinds:
 - `repost`: shares an event, with an optional quote of up to 280 characters;
 - `story`: text and/or one photo; relays refuse it, and delete it, 24 hours
   after it was made;
-- `gmsg`: an encrypted group message, addressed to a random group id.
+- `gmsg`: an encrypted group message, addressed to a random group id;
+- `listing`: something for sale. The channel is a market category
+  (electronics, fashion, home, vehicles, books, art, services, digital,
+  sports, other); the content is JSON with `title`, `description`, `price`
+  (decimal string, `0` = free), `currency` (3–5 capital letters), up to 4
+  `images`, optional `area`, `condition` and `pay` (a Solana address).
+  Deleting it marks it sold.
+
+A profile may also carry `interests` (up to 12 topics, used for the For you
+feed), `bot: true` (automated accounts, shown with a BOT badge) and `wallet`
+(a Solana address people can pay).
 
 Each event has:
 
@@ -297,14 +307,22 @@ passphrase can't be recovered by anyone.
 ## Configuration
 
 Coordinator: `COMMUNITY_SYNC_INTERVAL` (default `30s`), `RELAY_PEERS`
-(independent relays to federate with) and `RELAY_POW_BITS` (default 12).
+(independent relays to federate with), `RELAY_POW_BITS` (default 12) and
+`RELAY_LOCATION`.
+
+News bot (`cmd/newsbot`): `NEWSBOT_RELAYS` (comma-separated, required),
+`NEWSBOT_DIR` (keys and state, default `.newsbot`), `NEWSBOT_BOTS` (JSON
+file of bots and feeds), `NEWSBOT_INTERVAL` (default `15m`, at least `1m`),
+`NEWSBOT_PER_FEED` (posts per feed per run, default 5).
 The relay runs on every coordinator. It exchanges events with other relays
 when the p2p layer is on (`P2P_LISTEN`).
 
 Independent relay (`cmd/relay`): `DATABASE_URL`, `HTTP_ADDR`, `P2P_LISTEN`,
 `P2P_KEY_FILE`, `RELAY_PEERS`, `RELAY_NAME`, `RELAY_POW_BITS`, optional
 `NETWORK_PUBLIC_KEY` (to follow network removals), `TRUST_PROXY_HEADERS` and
-`COMMUNITY_SYNC_INTERVAL`. Put it behind a TLS proxy: the app only adds
+`COMMUNITY_SYNC_INTERVAL`, and optional `RELAY_LOCATION`
+(`lat,lon[,label]`, shown on the website globe; use a city, not an exact
+address). Put it behind a TLS proxy: the app only adds
 `https://` relays (or local addresses for testing).
 
 ## Verification (2026-12-05)
