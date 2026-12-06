@@ -39,7 +39,7 @@ What is not verified:
 | Per-conversation privacy (device only / shared allowed) | Tested | Routing unit tests; coordinator refuses jobs for `local_only` conversations (integration test) |
 | Routing that never switches silently | Tested | `decideRoute` unit tests |
 | Model library: signed manifest + SHA-256, RAM/storage checks | Implemented | Manifest verification tested live from the app client; device download not run |
-| Android APK (arm64, debug-signed, sideload) | Implemented | Built 2026-12-05: `./gradlew assembleRelease` (compileSdk 37, NDK 27.1, JDK 17); contains llama.cpp for ARM (`librnllama*`). Not installed on a device: no emulator here |
+| Android APK (arm64, debug-signed, sideload) | Implemented | 0.4.0 built 2026-12-06: `./gradlew assembleRelease` (compileSdk 37, NDK 27.1, JDK 17); contains llama.cpp for ARM (`librnllama*`) and the photo picker/re-encoder modules. Not installed on a device: no emulator here |
 | Local inference (llama.rn) | Implemented | Typechecks against llama.rn 0.13 types; needs a dev build on a device |
 | Shared inference with honest source labels | Verified | Live e2e: `source.execution=shared`, worker kind and region |
 | Stream resume after disconnect / app restart | Verified | Live e2e: abort at a delta, resume from seq |
