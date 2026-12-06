@@ -1,17 +1,22 @@
-// On-device AI, in a background worker. A small open model (Qwen2.5 0.5B
-// Instruct, Apache-2.0) is downloaded once from Hugging Face into the
-// browser's cache and runs here: on the GPU through WebGPU where the browser
-// has it, otherwise on the CPU through WebAssembly. Post text never leaves
-// the device.
+// On-device AI, in a background worker. A small open model is downloaded
+// once from Hugging Face into the browser's cache and runs here. Post text
+// never leaves the device.
+//
+// Which model depends on the device, after comparing Qwen2.5 0.5B, Qwen3 0.6B
+// and Gemma 3 1B on the same posts:
+// - With WebGPU: Google's Gemma 3 1B (instruction-tuned, 4-bit; Gemma Terms
+//   of Use). The only one of the three that translated into Hindi usefully.
+// - Without: Qwen3 0.6B (8-bit, Apache-2.0) on the CPU. ONNX Runtime Web's
+//   CPU build can't run Gemma's 4-bit embedding (GatherBlockQuantized), and
+//   Qwen3's translations were wrong, so the CPU path offers no translation.
 import { env, pipeline, type TextGenerationPipeline } from '@huggingface/transformers';
-
-export const MODEL = 'onnx-community/Qwen2.5-0.5B-Instruct';
+import { CPU_MODEL, pickEngine, type Engine } from './engine';
 
 export type AiTask = 'translate' | 'summarise' | 'reply';
 export type AiRequest = { id: number; task: AiTask; text: string; lang?: string };
 export type AiMessage =
   | { type: 'progress'; loaded: number; total: number }
-  | { type: 'ready'; device: 'webgpu' | 'wasm' }
+  | { type: 'ready'; engine: Engine }
   | { type: 'result'; id: number; text: string }
   | { type: 'error'; id?: number; message: string };
 
@@ -28,17 +33,15 @@ if (env.backends.onnx.wasm) {
 let generator: Promise<TextGenerationPipeline> | null = null;
 const post = (m: AiMessage) => (self as unknown as Worker).postMessage(m);
 
-async function hasWebGpu() {
-  try { return !!(await (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu?.requestAdapter()); } catch { return false; }
-}
+let engine: Engine | null = null;
 
 function load(): Promise<TextGenerationPipeline> {
   generator ??= (async () => {
-    const gpu = await hasWebGpu();
+    engine = await pickEngine();
     const files = new Map<string, { loaded: number; total: number }>();
-    const g = await pipeline('text-generation', MODEL, {
-      device: gpu ? 'webgpu' : 'wasm',
-      dtype: gpu ? 'q4f16' : 'q8',
+    const g = await pipeline('text-generation', engine.model, {
+      device: engine.device,
+      dtype: engine.dtype,
       progress_callback: (p: { status: string; file?: string; loaded?: number; total?: number }) => {
         if (p.status !== 'progress' || !p.file) return;
         files.set(p.file, { loaded: p.loaded ?? 0, total: p.total ?? 0 });
@@ -47,7 +50,7 @@ function load(): Promise<TextGenerationPipeline> {
         post({ type: 'progress', loaded, total });
       },
     });
-    post({ type: 'ready', device: gpu ? 'webgpu' : 'wasm' });
+    post({ type: 'ready', engine });
     return g as TextGenerationPipeline;
   })();
   generator.catch(() => { generator = null; });
@@ -61,16 +64,29 @@ const LANGS: Record<string, string> = {
 };
 export const languageName = (code: string) => LANGS[code.toLowerCase().split('-')[0]] ?? 'English';
 
-function prompt(r: AiRequest): { system: string; user: string; max: number } {
-  const text = r.text.slice(0, 2000);
+// Small models follow one clear instruction with the text fenced off better
+// than a system prompt describing a role.
+function prompt(r: AiRequest): { user: string; max: number } {
+  const fence = `"""\n${r.text.slice(0, 2000)}\n"""`;
+  const lang = languageName(r.lang ?? 'en');
   switch (r.task) {
     case 'translate':
-      return { system: 'You are a translator. Reply with the translation only, keeping links and hashtags as they are.', user: `Translate into ${languageName(r.lang ?? 'en')}:\n\n${text}`, max: 300 };
+      return { user: `Translate the text between the triple quotes into ${lang}. Reply with one translation only: no options, notes or transliteration.\n\n${fence}`, max: 400 };
     case 'summarise':
-      return { system: 'You summarise social media posts in one or two short, neutral sentences. Reply with the summary only.', user: text, max: 90 };
+      return { user: `Summarise the post between the triple quotes in one short sentence. Reply with the summary only.\n\n${fence}`, max: 80 };
     case 'reply':
-      return { system: 'You suggest a short, friendly, relevant reply to a social media post, in the language of the post. One sentence, no hashtags. Reply with the suggestion only.', user: text, max: 60 };
+      return { user: `Write one short, friendly reply that a reader could post under the social media post between the triple quotes, in the language of the post. One sentence, no hashtags. Reply with the reply text only.\n\n${fence}`, max: 60 };
   }
+}
+
+/** Drops the labels and quotes small models like to wrap answers in. */
+export function tidy(s: string): string {
+  return s.trim()
+    .replace(/^<think>[\s\S]*?<\/think>\s*/, '')
+    .replace(/^(summary|translation|reply|suggested reply|answer)\s*[:：]\s*/i, '')
+    .replace(/^"""\s*|\s*"""$/g, '')
+    .replace(/^["“”]+|["“”]+$/g, '')
+    .trim();
 }
 
 self.onmessage = async (e: MessageEvent<AiRequest | { type: 'load' }>) => {
@@ -78,10 +94,15 @@ self.onmessage = async (e: MessageEvent<AiRequest | { type: 'load' }>) => {
   if ('type' in r) { try { await load(); } catch (err) { post({ type: 'error', message: (err as Error).message }); } return; }
   try {
     const g = await load();
+    if (r.task === 'translate' && !engine?.translate) throw new Error('Translation needs a browser with WebGPU.');
     const p = prompt(r);
-    const out = await g([{ role: 'system', content: p.system }, { role: 'user', content: p.user }], { max_new_tokens: p.max, do_sample: false });
+    const out = await g([{ role: 'user', content: p.user }], {
+      max_new_tokens: p.max, do_sample: false,
+      // Qwen3 would otherwise think out loud before answering.
+      ...(engine?.model === CPU_MODEL ? { repetition_penalty: 1.15, tokenizer_encode_kwargs: { enable_thinking: false } } : {}),
+    });
     const msgs = (out as unknown as { generated_text: { role: string; content: string }[] }[])[0].generated_text;
-    post({ type: 'result', id: r.id, text: msgs[msgs.length - 1].content.trim() });
+    post({ type: 'result', id: r.id, text: tidy(msgs[msgs.length - 1].content) });
   } catch (err) {
     post({ type: 'error', id: r.id, message: (err as Error).message });
   }

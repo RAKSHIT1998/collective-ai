@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { Icon } from '@/lib/icons';
 import { Modal } from '@/lib/communityUi';
 import type { AiTask } from './worker';
-import { MODEL_SIZE, giveConsent, hasConsent, onAi, runAi, status } from './client';
+import type { Engine } from './engine';
+import { engineHere, giveConsent, hasConsent, modelSize, onAi, runAi, status } from './client';
 
 const LABEL: Record<AiTask, string> = { translate: 'Translate', summarise: 'Summarise', reply: 'Suggest a reply' };
 
@@ -19,6 +20,7 @@ export function AiButton({ text, onReply }: { text: string; onReply: (suggestion
   const [out, setOut] = useState<{ task: AiTask; text: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
+  const [engine, setEngine] = useState<Engine | null>(null);
 
   useEffect(() => onAi((m) => {
     if (m.type === 'progress' && m.total) setProgress(`Downloading the model once: ${mb(m.loaded)} of ${mb(m.total)}`);
@@ -42,10 +44,13 @@ export function AiButton({ text, onReply }: { text: string; onReply: (suggestion
   return (
     <>
       <span className="ai-wrap">
-        <button className="ig-icon" aria-label="On-device AI" aria-expanded={menu} onClick={() => setMenu((x) => !x)} disabled={!!busy}><Icon name="sparkle" /></button>
+        <button className="ig-icon" aria-label="On-device AI" aria-expanded={menu} onClick={() => { setMenu((x) => !x); void engineHere().then(setEngine); }} disabled={!!busy}><Icon name="sparkle" /></button>
         {menu ? (
           <span className="ai-menu" role="menu">
-            {(Object.keys(LABEL) as AiTask[]).map((t) => <button key={t} role="menuitem" onClick={() => pick(t)}>{LABEL[t]}</button>)}
+            {(Object.keys(LABEL) as AiTask[]).map((t) => {
+              const off = t === 'translate' && engine && !engine.translate;
+              return <button key={t} role="menuitem" disabled={!!off} title={off ? 'Translation needs a browser with WebGPU (recent Chrome, Edge or Safari)' : undefined} onClick={() => pick(t)}>{LABEL[t]}{off ? <small> · needs a GPU browser</small> : null}</button>;
+            })}
           </span>
         ) : null}
       </span>
@@ -60,9 +65,12 @@ export function AiButton({ text, onReply }: { text: string; onReply: (suggestion
         <Modal title="Use on-device AI?" onClose={() => setAsk(null)}>
           <p style={{ marginTop: 0 }}>Collective&apos;s AI runs <b>inside this browser</b>. The post is never sent to a server: not ours, not anyone&apos;s.</p>
           <ul style={{ paddingLeft: 18, color: 'var(--fx-dim)', fontSize: 14 }}>
-            <li>The first time, the browser downloads an open model (Qwen2.5 0.5B Instruct, Apache-2.0) from Hugging Face: {MODEL_SIZE}, once. Use Wi-Fi.</li>
+            {engine?.device === 'webgpu' ? (
+              <li>The first time, the browser downloads Google&apos;s open Gemma 3 1B model from Hugging Face (Gemma Terms of Use): {modelSize(engine)}, once. It runs on your GPU through WebGPU. Use Wi-Fi.</li>
+            ) : (
+              <li>The first time, the browser downloads the open Qwen3 0.6B model from Hugging Face (Apache-2.0): {engine ? modelSize(engine) : 'about 620 MB'}, once. This browser has no WebGPU, so it runs on the CPU: slower, and without translation. Use Wi-Fi.</li>
+            )}
             <li>After that it works offline and costs nothing.</li>
-            <li>It uses your GPU where the browser allows (WebGPU), otherwise the CPU, which is slower.</li>
             <li>It is a small model: results can be wrong. Check before you rely on them.</li>
           </ul>
           <div className="row" style={{ gap: 10, justifyContent: 'flex-end' }}>

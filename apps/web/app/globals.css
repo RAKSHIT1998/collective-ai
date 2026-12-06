@@ -464,3 +464,5 @@ html[data-theme="light"] .ig .fx-item .ph { background: #f4f4f4; }
 .ai-text { white-space: pre-wrap; }
 .ai-wait { color: var(--fx-dim); }
 .ai-err { color: #e5484d; }
+.ai-menu button:disabled { color: var(--fx-faint); cursor: default; background: none; }
+.ai-menu small { font-size: 11px; }
