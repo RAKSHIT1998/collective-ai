@@ -154,7 +154,7 @@ func serve(ctx context.Context, svc *community.Service) error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { httpx.JSON(w, 200, map[string]string{"status": "ok"}) })
 	api.Mount(mux)
 	addr := env("HTTP_ADDR", ":8090")
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: httpx.Middleware(httpx.RelayCORS(mux)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 	slog.Info("relay listening", "addr", addr, "peer_id", node.Host.ID().String(), "p2p_addrs", node.Addrs(),

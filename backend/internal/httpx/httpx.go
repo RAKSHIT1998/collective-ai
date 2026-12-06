@@ -166,6 +166,26 @@ func Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// RelayCORS opens the account-free relay API (/v1/relay/) to web clients
+// on any origin. It uses no cookies: requests carry their own proof (proof
+// of work, a key signature or a bearer token), so a wildcard origin gives
+// a page nothing it couldn't do with a plain HTTP client.
+func RelayCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/relay/") && r.Header.Get("Origin") != "" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Collective-Pubkey, X-Collective-Ts, X-Collective-Sig, X-Collective-Pow")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "600")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(204)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // CORS allows the configured browser origins.
 func CORS(origins []string, next http.Handler) http.Handler {
 	allowed := map[string]bool{}

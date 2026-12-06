@@ -12,9 +12,9 @@ export function Shell({ admin, children }: { admin?: boolean; children: (u: User
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!session.get()) { router.replace('/'); return; }
+    if (!session.get()) { router.replace('/console'); return; }
     api<User>('GET', '/v1/me').then(setUser).catch((e: ApiError) => {
-      if (e.status === 401) { session.set(null); router.replace('/'); } else setErr(e.message);
+      if (e.status === 401) { session.set(null); router.replace('/console'); } else setErr(e.message);
     });
   }, [router]);
 
@@ -24,15 +24,16 @@ export function Shell({ admin, children }: { admin?: boolean; children: (u: User
   return (
     <div className="shell">
       <aside className="side">
-        <h1>Collective AI</h1>
+        <h1><Link href="/" style={{ color: 'inherit' }}>Collective AI</Link></h1>
         <nav>
           <Link href="/developer" className={path === '/developer' ? 'on' : ''}>Developer</Link>
           <Link href="/earnings" className={path === '/earnings' ? 'on' : ''}>Earnings</Link>
+          <Link href="/community">Community</Link>
           {isAdmin ? <Link href="/admin" className={path === '/admin' ? 'on' : ''}>Admin</Link> : null}
         </nav>
         <div className="who">{user.email}<br />{user.role}</div>
         <div style={{ marginTop: 12 }}>
-          <button className="secondary" onClick={async () => { await logout(); router.replace('/'); }}>Sign out</button>
+          <button className="secondary" onClick={async () => { await logout(); router.replace('/console'); }}>Sign out</button>
         </div>
       </aside>
       <main>

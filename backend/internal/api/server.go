@@ -180,7 +180,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/admin/community/events/{id}/dismiss", admin(s.adminCommunityDismiss))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, httpx.ErrNotFound) })
-	return httpx.Middleware(httpx.CORS(s.Cfg.CORSOrigins, mux))
+	return httpx.Middleware(httpx.RelayCORS(httpx.CORS(s.Cfg.CORSOrigins, mux)))
 }
 
 // limited applies the per-principal rate limit (API keys use their own).

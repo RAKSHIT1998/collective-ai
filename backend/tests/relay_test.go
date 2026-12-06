@@ -12,11 +12,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/collective-ai/collective/backend/internal/community"
 	"github.com/collective-ai/collective/backend/internal/directory"
+	"github.com/collective-ai/collective/backend/internal/httpx"
 	cp "github.com/collective-ai/collective/network/community"
 	"github.com/collective-ai/collective/network/p2p"
 	"github.com/collective-ai/collective/network/protocol"
@@ -134,9 +136,18 @@ func TestIndependentRelayFederatesAndServesSocialAPI(t *testing.T) {
 	indep.Mesh = mesh
 	mux := http.NewServeMux()
 	(&community.RelayAPI{Svc: indep, Name: "test relay", PowBits: testPowBits, Peers: mesh.Peers}).Mount(mux)
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(httpx.RelayCORS(mux))
 	defer srv.Close()
 	c := relayClient{t, srv.URL}
+
+	// Web clients on any origin may use the relay API (no cookies involved).
+	pre, _ := http.NewRequest("OPTIONS", srv.URL+"/v1/relay/inbox", nil)
+	pre.Header.Set("Origin", "https://some-web-client.example")
+	pre.Header.Set("Access-Control-Request-Headers", "x-collective-sig")
+	if res, err := http.DefaultClient.Do(pre); err != nil || res.StatusCode != 204 || res.Header.Get("Access-Control-Allow-Origin") != "*" ||
+		!strings.Contains(res.Header.Get("Access-Control-Allow-Headers"), "X-Collective-Sig") {
+		t.Fatalf("CORS preflight: %v %v", err, res)
+	}
 
 	info := c.get("/v1/relay/info")
 	if info["pow_bits"].(float64) != testPowBits || info["follows_network_moderation"] != false {

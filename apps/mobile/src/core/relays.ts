@@ -29,7 +29,7 @@ export class RelayPool {
   private inboxCursors = new Map<string, number>();
   private groupCursors = new Map<string, number>();
 
-  constructor(private endpoints: () => RelayEndpoint[], private fetchImpl: typeof fetch = fetch, private timeoutMs = 15000) {}
+  constructor(private endpoints: () => RelayEndpoint[], private fetchImpl: typeof fetch = (input, init) => fetch(input, init), private timeoutMs = 15000) {}
 
   get urls(): string[] {
     return this.endpoints().map((e) => e.url);

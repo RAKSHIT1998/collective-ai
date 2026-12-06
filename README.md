@@ -72,7 +72,7 @@ Details: [threat model](docs/security/threat-model.md).
 | Path | What it is |
 |---|---|
 | `apps/mobile` | Expo / React Native app: on-device models, shared chat, model library, privacy centre, contribution |
-| `apps/web` | Next.js console: developer portal (API keys, usage) and network admin |
+| `apps/web` | Next.js: public website, web community app, developer portal (API keys, usage) and network admin |
 | `backend` | Go coordinator: auth, devices, workers, models, scheduler, inference jobs, credits, metering, admin, audit |
 | `workers/gpu-worker` | Go worker wrapping llama.cpp's `llama-server`; outbound-only, Ed25519 identity |
 | `network/protocol` | Shared message types and signing rules |
@@ -109,11 +109,28 @@ curl http://localhost:8080/v1/chat/completions \
   -d '{"model":"qwen2.5-0.5b-instruct-q4_k_m","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-### Web console
+### Website and web community
 
 ```bash
 make web-dev      # http://localhost:3000
 ```
+
+`/` is the public site: what Collective is, the manifesto, the benefits for
+people and for the network, and a panel that reads the live network from the
+relay API. `/community` is the social network in the browser, built on the
+same protocol code as the phone app (`apps/mobile/src/core`): the key is made
+and kept in the browser, and every post is signature-checked there.
+The developer and admin console moved to `/console`.
+
+| Website | Web community |
+|---|---|
+| ![Landing page](docs/screenshots/web-landing.png) | ![Web community](docs/screenshots/web-community-home.png) |
+
+| On a phone browser | Relays and key |
+|---|---|
+| ![Mobile landing](docs/screenshots/mobile-landing.png) | ![Relays](docs/screenshots/web-community-relays.png) |
+
+### Web console
 
 | Developer portal | Admin overview |
 |---|---|

@@ -25,6 +25,12 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@core/*": [
+        "../mobile/src/core/*"
+      ],
+      "@noble/*": [
+        "./node_modules/@noble/*"
       ]
     }
   },

@@ -35,6 +35,10 @@ export interface GroupChatMessage { id: string; from: Author; at: number; text: 
 
 export interface DiscoverCard { author: Author; card: Discover }
 
+export interface ChatMessage { id: string; at: number; text: string; images: DmImage[]; mine: boolean }
+
+export interface Conversation { peer: Author; messages: ChatMessage[]; lastAt: number }
+
 const nowSec = () => Math.floor(Date.now() / 1000);
 const EMPTY_STATS: Stats = { reactions: {}, reposts: 0, replies: 0 };
 const q = encodeURIComponent;
@@ -72,6 +76,15 @@ export class SocialClient {
 
   author(pubkey: string): Author {
     return { pubkey, profile: this.profiles.get(pubkey) ?? null };
+  }
+
+  /** Publishes your name and about, keeping any Discover card. */
+  async setProfile(name: string, about: string): Promise<void> {
+    if (!name.trim()) throw new Error('Choose a name.');
+    await this.loadProfiles([this.me], true);
+    const ev = profileEvent(this.identity(), name, about, nowSec(), this.profiles.get(this.me)?.discover);
+    await this.pool.publish(ev);
+    this.profiles.set(this.me, parseProfile(ev));
   }
 
   /** Publishes the profile with (or without) a Discover card. */
@@ -289,6 +302,47 @@ export class SocialClient {
     await this.pool.publish(ev);
     this.inboxEvents.set(ev.id, ev);
     return ev;
+  }
+
+  // -------------------------------------------------------------- direct messages
+
+  /** Encrypted conversations, most recent first (likes and group keys aren't messages). */
+  async conversations(): Promise<Conversation[]> {
+    const by = new Map<string, ChatMessage[]>();
+    for (const { e, p, peer, mine } of await this.payloads()) {
+      if (this.blocked.has(peer) || (!p.text && p.images.length === 0)) continue;
+      by.set(peer, [...(by.get(peer) ?? []), { id: e.id, at: e.created_at, text: p.text, images: p.images, mine }]);
+    }
+    return [...by.entries()]
+      .map(([peer, messages]) => ({ peer: this.author(peer), messages, lastAt: messages[messages.length - 1].at }))
+      .sort((a, b) => b.lastAt - a.lastAt);
+  }
+
+  /** Encrypts on this device and sends; photos get their own keys inside the message. */
+  async sendMessage(peer: string, text: string, images: Uint8Array[] = []): Promise<CommunityEvent> {
+    if (!text.trim() && images.length === 0) throw new Error('Write something first.');
+    const refs: DmImage[] = [];
+    for (const img of images) {
+      const enc = encryptBlob(img, this.random);
+      refs.push({ blob: await this.pool.upload(this.identity(), enc.ciphertext), key: enc.key, nonce: enc.nonce });
+    }
+    return this.sendPayload(peer, { text: text.trim(), images: refs });
+  }
+
+  /** Finds people by name on the relays. */
+  async searchPeople(q: string): Promise<Author[]> {
+    const evs = await this.pool.events(`/v1/relay/profiles?q=${encodeURIComponent(q)}`);
+    const out: Author[] = [];
+    const seen = new Set<string>();
+    for (const e of evs) {
+      if (seen.has(e.pubkey) || e.pubkey === this.me || this.blocked.has(e.pubkey)) continue;
+      const p = parseProfile(e);
+      if (!p) continue;
+      seen.add(e.pubkey);
+      this.profiles.set(e.pubkey, p);
+      out.push({ pubkey: e.pubkey, profile: p });
+    }
+    return out;
   }
 
   // -------------------------------------------------------------- groups

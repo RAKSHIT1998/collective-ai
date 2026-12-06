@@ -133,6 +133,16 @@ almost nothing for a native spammer. The rate limits do most of the work.
 
 ### Clients
 
+There are two clients, sharing one protocol core (`apps/mobile/src/core`):
+the phone app and the web community at `/community` in `apps/web`. On the
+web the key is created with the browser's `crypto.getRandomValues` and kept
+in the browser's local storage, never sent to a server; anyone with access to
+that browser profile can use it, so the page offers the same
+passphrase-encrypted backup file as the app, and a sign-out that removes the
+key. Relay endpoints answer cross-origin requests (`/v1/relay/*` only,
+`Access-Control-Allow-Origin: *`; requests carry signatures, not cookies), and
+the web page's CSP allows `https:` connections so people can add any relay.
+
 The app re-verifies every event it shows. A relay can withhold or delay
 events, but it cannot forge or alter them.
 

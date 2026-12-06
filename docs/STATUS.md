@@ -74,6 +74,8 @@ What is not verified:
 | End-to-end encrypted groups (keys in DMs, re-key on removal) | Tested + verified | Unit tests (wrong key, moved message, forged sender, post-removal); live: two-way group chat, relay holds only ciphertext |
 | Discover cards and matches (likes sealed in DMs) | Tested + verified | Unit tests; live: a mutual like produced the match on both sides |
 | Social screens in the app (Home with stories, Explore, Discover, Groups, profiles with a photo grid, Relays) | Implemented | Typechecks and bundles to Hermes bytecode; not run on a device. Proof-of-work time on a phone not measured (about 0.4 s estimated at 12 bits) |
+| Web community (`/community`: onboarding, timeline with stories, Explore, Discover, encrypted messages and groups, profiles, relays, key backup) | Verified (browser) | Same core as the app. Driven in headless Chromium against the live coordinator: key created, profile and post published with proof of work, like counted; Explore, Discover, Groups and Relays rendered with no console errors. Not tried in a real phone browser or Safari |
+| Public website (`/`: manifesto, benefits, how it works, devices, limits, live network panel) | Verified (browser) | Live panel reads `/v1/relay/info` and `/v1/network/status`; screenshots in `docs/screenshots/` |
 | Files and video, calls, push, simultaneous multi-device keys, forward secrecy, phones relaying | Not started | See `docs/community.md` limitations |
 
 ## Product B — contributor system
