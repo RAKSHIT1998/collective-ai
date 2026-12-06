@@ -22,7 +22,7 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha';
 import { b64urlEncode } from './mobileWorker';
 import { b64urlDecode } from './verify';
 
-export type EventKind = 'profile' | 'post' | 'dm' | 'delete' | 'follow' | 'reaction' | 'repost' | 'story' | 'gmsg';
+export type EventKind = 'profile' | 'post' | 'dm' | 'delete' | 'follow' | 'reaction' | 'repost' | 'story' | 'gmsg' | 'listing';
 
 export interface CommunityEvent {
   id: string;
@@ -59,7 +59,22 @@ export interface Discover {
   photo?: string;
 }
 
-export interface Profile { name: string; about?: string; x25519: string; discover?: Discover }
+export interface Profile {
+  name: string;
+  about?: string;
+  x25519: string;
+  discover?: Discover;
+  /** Topics the person follows; public. */
+  interests?: string[];
+  /** An automated account; apps label it. */
+  bot?: boolean;
+  /** Solana address (base58) for receiving payments; public. */
+  wallet?: string;
+}
+
+/** Profile fields kept when the name, about or Discover card changes. */
+export type ProfileExtras = Pick<Profile, 'interests' | 'bot' | 'wallet'>;
+export const MAX_INTERESTS = 12;
 
 export type RandomBytes = (n: number) => Uint8Array;
 
@@ -119,8 +134,15 @@ export function bindProof(id: CommunityIdentity, userId: string): string {
   return b64urlEncode(ed25519.sign(utf8ToBytes(BIND_PREFIX + userId), b64urlDecode(id.seed)));
 }
 
-export function profileEvent(id: CommunityIdentity, name: string, about: string, nowSec: number, discover?: Discover): CommunityEvent {
+export function profileEvent(id: CommunityIdentity, name: string, about: string, nowSec: number, discover?: Discover, extras: ProfileExtras = {}): CommunityEvent {
   const p: Profile = { name: name.trim().slice(0, 40), x25519: id.x25519Pub };
+  const interests = [...new Set((extras.interests ?? []).map((t) => [...t.trim().toLowerCase()].slice(0, 30).join('')).filter(Boolean))].slice(0, MAX_INTERESTS);
+  if (interests.length) p.interests = interests;
+  if (extras.bot) p.bot = true;
+  if (extras.wallet) {
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(extras.wallet)) throw new Error('That is not a Solana address.');
+    p.wallet = extras.wallet;
+  }
   if (about.trim()) p.about = about.trim().slice(0, 280);
   if (discover) {
     const d: Discover = { intent: discover.intent };

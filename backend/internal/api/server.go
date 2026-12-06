@@ -115,7 +115,8 @@ func (s *Server) Routes() http.Handler {
 
 	// Community (signed events; direct messages are end-to-end encrypted on device)
 	// Open relay API: no account needed (proof of work or key signatures).
-	relay := &community.RelayAPI{Svc: s.Community, Name: "Collective coordinator relay", PowBits: s.Cfg.RelayPowBits,
+	loc, _ := community.ParseLocation(s.Cfg.RelayLocation) // checked at startup
+	relay := &community.RelayAPI{Svc: s.Community, Name: "Collective coordinator relay", PowBits: s.Cfg.RelayPowBits, Location: loc,
 		ClientIP: s.ip,
 		Account: func(r *http.Request) string {
 			p, err := s.Auth.Authenticate(r.Context(), r.Header.Get("Authorization"))

@@ -148,7 +148,11 @@ func serve(ctx context.Context, svc *community.Service) error {
 	svc.Mesh = mesh
 
 	trust := env("TRUST_PROXY_HEADERS", "false") == "true"
-	api := &community.RelayAPI{Svc: svc, Name: env("RELAY_NAME", "Independent Collective relay"), PowBits: powBits,
+	loc, err := community.ParseLocation(os.Getenv("RELAY_LOCATION"))
+	if err != nil {
+		return err
+	}
+	api := &community.RelayAPI{Svc: svc, Name: env("RELAY_NAME", "Independent Collective relay"), PowBits: powBits, Location: loc,
 		ClientIP: func(r *http.Request) string { return httpx.ClientIP(r, trust) }, Peers: mesh.Peers}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { httpx.JSON(w, 200, map[string]string{"status": "ok"}) })

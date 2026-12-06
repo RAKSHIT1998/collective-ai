@@ -134,18 +134,18 @@ func removeBlobs(ctx context.Context, tx pgx.Tx, hashes []string) error {
 // removePostImages removes the images of the posts selected by where (a
 // condition on community_events), before their text is wiped or deleted.
 func removePostImages(ctx context.Context, tx pgx.Tx, where string, args ...any) error {
-	rows, err := tx.Query(ctx, `SELECT content FROM community_events WHERE kind IN ('post','story') AND `+where, args...)
+	rows, err := tx.Query(ctx, `SELECT kind, content FROM community_events WHERE kind IN ('post','story','listing') AND `+where, args...)
 	if err != nil {
 		return err
 	}
 	var hashes []string
 	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
+		var k, c string
+		if err := rows.Scan(&k, &c); err != nil {
 			rows.Close()
 			return err
 		}
-		hashes = append(hashes, cp.ImageRefs(c)...)
+		hashes = append(hashes, cp.EventImages(k, c)...)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

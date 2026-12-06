@@ -174,6 +174,14 @@ func TestSocialKinds(t *testing.T) {
 		{"group msg plaintext", Event{Kind: KindGroupMsg, Channel: gid, Content: "hi"}, false},
 		{"group msg bad id", Event{Kind: KindGroupMsg, Channel: "general", Content: env}, false},
 		{"discover", Event{Kind: KindProfile, Content: `{"name":"Ada","x25519":"` + protocol.B64(make([]byte, 32)) + `","discover":{"intent":"friends","interests":["hiking"],"area":"Lisbon"}}`}, true},
+		{"profile interests bot wallet", Event{Kind: KindProfile, Content: `{"name":"World News","x25519":"` + protocol.B64(make([]byte, 32)) + `","interests":["news","tech"],"bot":true,"wallet":"11111111111111111111111111111111"}`}, true},
+		{"profile bad wallet", Event{Kind: KindProfile, Content: `{"name":"Ada","x25519":"` + protocol.B64(make([]byte, 32)) + `","wallet":"0xdeadbeef"}`}, false},
+		{"listing", Event{Kind: KindListing, Channel: "electronics", Content: `{"title":"Used phone","price":"120.50","currency":"USD","images":["` + id + `"],"area":"Pune","pay":"4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"}`}, true},
+		{"listing free", Event{Kind: KindListing, Channel: "other", Content: `{"title":"Free chair","price":"0","currency":"EUR"}`}, true},
+		{"listing bad category", Event{Kind: KindListing, Channel: "weapons", Content: `{"title":"x","price":"1","currency":"USD"}`}, false},
+		{"listing bad price", Event{Kind: KindListing, Channel: "books", Content: `{"title":"x","price":"-1","currency":"USD"}`}, false},
+		{"listing no title", Event{Kind: KindListing, Channel: "books", Content: `{"title":" ","price":"1","currency":"USD"}`}, false},
+		{"listing bad pay", Event{Kind: KindListing, Channel: "books", Content: `{"title":"x","price":"1","currency":"SOL","pay":"OOOO"}`}, false},
 		{"discover bad intent", Event{Kind: KindProfile, Content: `{"name":"Ada","x25519":"` + protocol.B64(make([]byte, 32)) + `","discover":{"intent":"spam"}}`}, false},
 	}
 	for _, c := range cases {

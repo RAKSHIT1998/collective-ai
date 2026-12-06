@@ -1,0 +1,516 @@
+// Package newsbot runs automated community accounts that share news
+// headlines. Each bot has its own key (kept in a file on the machine that
+// runs it, never on a relay), publishes a profile marked as a bot, and
+// posts each new headline from its feeds once: the title, a short summary,
+// the source's name and a link to the article. Bots never post full
+// articles; the link sends readers to the publisher.
+package newsbot
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	cp "github.com/collective-ai/collective/network/community"
+	"github.com/collective-ai/collective/network/protocol"
+	"golang.org/x/crypto/curve25519"
+)
+
+// Feed is one source a bot reads.
+type Feed struct {
+	URL    string   `json:"url"`
+	Source string   `json:"source"` // shown in posts, e.g. "BBC News"
+	Tags   []string `json:"tags"`   // hashtags added to each post
+}
+
+// Bot is one automated account.
+type Bot struct {
+	ID        string   `json:"id"` // key file name, e.g. "world"
+	Name      string   `json:"name"`
+	About     string   `json:"about"`
+	Interests []string `json:"interests"`
+	Feeds     []Feed   `json:"feeds"`
+}
+
+// DefaultBots are public feeds publishers offer for syndication.
+var DefaultBots = []Bot{
+	{ID: "world", Name: "World News 🤖", Interests: []string{"news", "world"},
+		About: "Automated account: world headlines from public news feeds, with a link to each source. Not written or checked by people.",
+		Feeds: []Feed{
+			{URL: "https://feeds.bbci.co.uk/news/world/rss.xml", Source: "BBC News", Tags: []string{"news", "world"}},
+			{URL: "https://www.theguardian.com/world/rss", Source: "The Guardian", Tags: []string{"news", "world"}},
+		}},
+	{ID: "tech", Name: "Tech News 🤖", Interests: []string{"tech", "ai"},
+		About: "Automated account: technology headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://feeds.arstechnica.com/arstechnica/index", Source: "Ars Technica", Tags: []string{"tech"}},
+			{URL: "https://hnrss.org/frontpage", Source: "Hacker News", Tags: []string{"tech"}},
+			{URL: "https://feeds.bbci.co.uk/news/technology/rss.xml", Source: "BBC News", Tags: []string{"tech"}},
+		}},
+	{ID: "science", Name: "Science News 🤖", Interests: []string{"science"},
+		About: "Automated account: science headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://www.sciencedaily.com/rss/all.xml", Source: "ScienceDaily", Tags: []string{"science"}},
+			{URL: "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", Source: "BBC News", Tags: []string{"science"}},
+		}},
+	{ID: "business", Name: "Business News 🤖", Interests: []string{"business", "finance"},
+		About: "Automated account: business headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://feeds.bbci.co.uk/news/business/rss.xml", Source: "BBC News", Tags: []string{"business"}},
+			{URL: "https://www.theguardian.com/business/rss", Source: "The Guardian", Tags: []string{"business"}},
+		}},
+}
+
+// Item is one headline.
+type Item struct {
+	GUID      string
+	Title     string
+	Link      string
+	Summary   string
+	Published time.Time
+}
+
+// Runner publishes bots' headlines to relays.
+type Runner struct {
+	Bots      []Bot
+	Relays    []string // relay base URLs
+	KeyDir    string   // where each bot's key file lives
+	StateFile string   // headlines already posted
+	MaxAge    time.Duration
+	PerFeed   int // most new headlines posted per feed per run
+	HTTP      *http.Client
+	Now       func() time.Time
+	Log       func(format string, args ...any)
+
+	mu   sync.Mutex
+	seen map[string]int64 // item hash -> unix time posted
+}
+
+func (r *Runner) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *Runner) logf(f string, a ...any) {
+	if r.Log != nil {
+		r.Log(f, a...)
+	}
+}
+
+// keys is a bot's identity: Ed25519 for signing, X25519 for its profile.
+type keys struct {
+	Seed   []byte `json:"ed25519_seed"`
+	X25519 []byte `json:"x25519_private"`
+}
+
+func (r *Runner) loadKeys(id string) (ed25519.PrivateKey, []byte, error) {
+	path := r.KeyDir + "/newsbot-" + id + ".key"
+	var k keys
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(b, &k); err != nil || len(k.Seed) != ed25519.SeedSize || len(k.X25519) != 32 {
+			return nil, nil, fmt.Errorf("%s is not a newsbot key file", path)
+		}
+	case errors.Is(err, os.ErrNotExist):
+		k.Seed, k.X25519 = make([]byte, ed25519.SeedSize), make([]byte, 32)
+		if _, err := rand.Read(k.Seed); err != nil {
+			return nil, nil, err
+		}
+		if _, err := rand.Read(k.X25519); err != nil {
+			return nil, nil, err
+		}
+		b, _ = json.Marshal(k)
+		if err := os.MkdirAll(r.KeyDir, 0o700); err != nil {
+			return nil, nil, err
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			return nil, nil, err
+		}
+	default:
+		return nil, nil, err
+	}
+	pub, err := curve25519.X25519(k.X25519, curve25519.Basepoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ed25519.NewKeyFromSeed(k.Seed), pub, nil
+}
+
+func (r *Runner) loadState() {
+	r.seen = map[string]int64{}
+	if b, err := os.ReadFile(r.StateFile); err == nil {
+		_ = json.Unmarshal(b, &r.seen)
+	}
+}
+
+func (r *Runner) saveState() error {
+	// Keep the newest 20000 entries.
+	if len(r.seen) > 20000 {
+		type kv struct {
+			k string
+			t int64
+		}
+		all := make([]kv, 0, len(r.seen))
+		for k, t := range r.seen {
+			all = append(all, kv{k, t})
+		}
+		sort.Slice(all, func(i, j int) bool { return all[i].t > all[j].t })
+		r.seen = map[string]int64{}
+		for _, e := range all[:20000] {
+			r.seen[e.k] = e.t
+		}
+	}
+	b, _ := json.Marshal(r.seen)
+	tmp := r.StateFile + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, r.StateFile)
+}
+
+// RunOnce publishes every bot's profile and its new headlines. It returns
+// how many posts at least one relay accepted.
+func (r *Runner) RunOnce(ctx context.Context) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen == nil {
+		r.loadState()
+	}
+	posted := 0
+	var errs []error
+	for _, b := range r.Bots {
+		priv, x, err := r.loadKeys(b.ID)
+		if err != nil {
+			return posted, err
+		}
+		prof, _ := json.Marshal(cp.Profile{Name: b.Name, About: b.About, X25519: protocol.B64(x), Interests: b.Interests, Bot: true})
+		if err := r.publish(ctx, cp.Sign(priv, cp.Event{Kind: cp.KindProfile, CreatedAt: r.now().Unix(), Content: string(prof)})); err != nil {
+			errs = append(errs, fmt.Errorf("%s profile: %w", b.ID, err))
+			continue
+		}
+		for _, f := range b.Feeds {
+			items, err := r.fetch(ctx, f.URL)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", f.URL, err))
+				continue
+			}
+			n := 0
+			for _, it := range items {
+				if n >= r.perFeed() {
+					break
+				}
+				key := itemKey(f.URL, it)
+				if _, done := r.seen[key]; done {
+					continue
+				}
+				if !it.Published.IsZero() && r.now().Sub(it.Published) > r.maxAge() {
+					r.seen[key] = r.now().Unix() // too old: never post it
+					continue
+				}
+				ev := cp.Sign(priv, cp.Event{Kind: cp.KindPost, CreatedAt: r.now().Unix(), Content: FormatPost(it, f)})
+				if err := r.publish(ctx, ev); err != nil {
+					errs = append(errs, fmt.Errorf("%s post: %w", b.ID, err))
+					break
+				}
+				r.seen[key] = r.now().Unix()
+				posted++
+				n++
+			}
+		}
+	}
+	if err := r.saveState(); err != nil {
+		errs = append(errs, err)
+	}
+	return posted, errors.Join(errs...)
+}
+
+// Run posts every interval until ctx ends.
+func (r *Runner) Run(ctx context.Context, every time.Duration) {
+	for {
+		n, err := r.RunOnce(ctx)
+		if err != nil {
+			r.logf("newsbot: %v", err)
+		}
+		r.logf("newsbot: posted %d headlines", n)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+func (r *Runner) perFeed() int {
+	if r.PerFeed > 0 {
+		return r.PerFeed
+	}
+	return 5
+}
+
+func (r *Runner) maxAge() time.Duration {
+	if r.MaxAge > 0 {
+		return r.MaxAge
+	}
+	return 36 * time.Hour
+}
+
+func (r *Runner) client() *http.Client {
+	if r.HTTP != nil {
+		return r.HTTP
+	}
+	return &http.Client{Timeout: 20 * time.Second}
+}
+
+func itemKey(feed string, it Item) string {
+	id := it.GUID
+	if id == "" {
+		id = it.Link
+	}
+	if id == "" {
+		id = it.Title
+	}
+	h := sha256.Sum256([]byte(feed + "\n" + id))
+	return hex.EncodeToString(h[:16])
+}
+
+var (
+	tagRe   = regexp.MustCompile(`<[^>]*>`)
+	spaceRe = regexp.MustCompile(`\s+`)
+	hashRe  = regexp.MustCompile(`[^\p{L}\p{N}_]`)
+)
+
+// clean turns feed HTML into plain text.
+func clean(s string) string {
+	s = tagRe.ReplaceAllString(s, " ")
+	s = html.UnescapeString(s)
+	return strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
+}
+
+func cut(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)[:n]
+	if i := strings.LastIndexAny(string(r), " ,;"); i > n/2 {
+		return strings.TrimRight(string(r)[:i], " ,;") + "…"
+	}
+	return string(r) + "…"
+}
+
+// FormatPost is the text of a headline post.
+func FormatPost(it Item, f Feed) string {
+	var b strings.Builder
+	b.WriteString(cut(clean(it.Title), 200))
+	if s := clean(it.Summary); s != "" && s != clean(it.Title) {
+		b.WriteString("\n\n" + cut(s, 280))
+	}
+	if it.Link != "" {
+		b.WriteString("\n\n" + it.Link)
+	}
+	b.WriteString("\n\nvia " + f.Source)
+	for _, t := range f.Tags {
+		if t = hashRe.ReplaceAllString(t, ""); t != "" {
+			b.WriteString(" #" + t)
+		}
+	}
+	return cut(b.String(), cp.MaxPostChars)
+}
+
+// ---------------------------------------------------------------- feeds
+
+type rssDoc struct {
+	Items []struct {
+		Title       string `xml:"title"`
+		Link        string `xml:"link"`
+		GUID        string `xml:"guid"`
+		Description string `xml:"description"`
+		PubDate     string `xml:"pubDate"`
+		Date        string `xml:"http://purl.org/dc/elements/1.1/ date"`
+	} `xml:"channel>item"`
+}
+
+type atomDoc struct {
+	Entries []struct {
+		Title   string `xml:"title"`
+		ID      string `xml:"id"`
+		Summary string `xml:"summary"`
+		Content string `xml:"content"`
+		Updated string `xml:"updated"`
+		Pub     string `xml:"published"`
+		Links   []struct {
+			Href string `xml:"href,attr"`
+			Rel  string `xml:"rel,attr"`
+		} `xml:"link"`
+	} `xml:"entry"`
+}
+
+var dateLayouts = []string{time.RFC1123Z, time.RFC1123, time.RFC3339, "Mon, 2 Jan 2006 15:04:05 -0700", "Mon, 2 Jan 2006 15:04:05 MST", "2006-01-02T15:04:05Z07:00"}
+
+func parseDate(s string) time.Time {
+	s = strings.TrimSpace(s)
+	for _, l := range dateLayouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func safeLink(s string) string {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	return s
+}
+
+// ParseFeed reads RSS 2.0 or Atom.
+func ParseFeed(body []byte) ([]Item, error) {
+	var items []Item
+	var rss rssDoc
+	if err := xml.Unmarshal(body, &rss); err == nil && len(rss.Items) > 0 {
+		for _, i := range rss.Items {
+			d := i.PubDate
+			if d == "" {
+				d = i.Date
+			}
+			items = append(items, Item{GUID: strings.TrimSpace(i.GUID), Title: i.Title, Link: safeLink(i.Link), Summary: i.Description, Published: parseDate(d)})
+		}
+		return items, nil
+	}
+	var atom atomDoc
+	if err := xml.Unmarshal(body, &atom); err != nil {
+		return nil, fmt.Errorf("not RSS or Atom: %w", err)
+	}
+	for _, e := range atom.Entries {
+		link := ""
+		for _, l := range e.Links {
+			if l.Rel == "" || l.Rel == "alternate" {
+				link = safeLink(l.Href)
+				break
+			}
+		}
+		sum := e.Summary
+		if sum == "" {
+			sum = e.Content
+		}
+		d := e.Pub
+		if d == "" {
+			d = e.Updated
+		}
+		items = append(items, Item{GUID: e.ID, Title: e.Title, Link: link, Summary: sum, Published: parseDate(d)})
+	}
+	return items, nil
+}
+
+func (r *Runner) fetch(ctx context.Context, u string) ([]Item, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "CollectiveNewsBot/1.0 (+https://github.com/RAKSHIT1998/collective-ai)")
+	res, err := r.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 5<<20))
+	if err != nil {
+		return nil, err
+	}
+	items, err := ParseFeed(body)
+	if err != nil {
+		return nil, err
+	}
+	// Oldest first, so the timeline reads in order.
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Published.Before(items[j].Published) })
+	return items, nil
+}
+
+// ---------------------------------------------------------------- relays
+
+// publish sends ev to every relay with the proof of work each asks for;
+// one acceptance is enough.
+func (r *Runner) publish(ctx context.Context, ev cp.Event) error {
+	var errs []error
+	for _, base := range r.Relays {
+		bits, err := r.powBits(ctx, base)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		e := ev
+		if bits > 0 {
+			e.Pow = cp.MinePow(e.ID, bits)
+		}
+		body, _ := json.Marshal(e)
+		req, err := http.NewRequestWithContext(ctx, "POST", base+"/v1/relay/events", bytes.NewReader(body))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		res, err := r.client().Do(req)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
+		res.Body.Close()
+		if res.StatusCode == 200 || res.StatusCode == 201 {
+			return nil
+		}
+		errs = append(errs, fmt.Errorf("%s: HTTP %d %s", base, res.StatusCode, strings.TrimSpace(string(msg))))
+	}
+	if len(errs) == 0 {
+		return errors.New("no relays configured")
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Runner) powBits(ctx context.Context, base string) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/v1/relay/info", nil)
+	if err != nil {
+		return 0, err
+	}
+	res, err := r.client().Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	var info struct {
+		PowBits int `json:"pow_bits"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&info); err != nil {
+		return 0, fmt.Errorf("%s info: %w", base, err)
+	}
+	if info.PowBits > 24 {
+		return 0, fmt.Errorf("%s asks for %d bits of proof of work", base, info.PowBits)
+	}
+	return info.PowBits, nil
+}

@@ -11,6 +11,7 @@ import {
   dmPeer, encryptBlob, parsePost, parseProfile, postContent, postEvent, profileEvent, sealDm,
 } from './community';
 import { RelayPool } from './relays';
+import { Listing, MarketCategory, MarketItem, listingEvent, parseListing } from './market';
 import {
   GroupMessage, followEvent, groupMessageEvent, matches, newGroup, openGroupMessage, reactionEvent, rekeyGroup, repostEvent, storyEvent, storyLive,
 } from './social';
@@ -42,6 +43,8 @@ export interface Conversation { peer: Author; messages: ChatMessage[]; lastAt: n
 const nowSec = () => Math.floor(Date.now() / 1000);
 const EMPTY_STATS: Stats = { reactions: {}, reposts: 0, replies: 0 };
 const q = encodeURIComponent;
+
+const extrasOf = (p: Profile | null | undefined) => ({ interests: p?.interests, bot: p?.bot, wallet: p?.wallet });
 
 export class SocialClient {
   private profiles = new Map<string, Profile | null>();
@@ -82,7 +85,8 @@ export class SocialClient {
   async setProfile(name: string, about: string): Promise<void> {
     if (!name.trim()) throw new Error('Choose a name.');
     await this.loadProfiles([this.me], true);
-    const ev = profileEvent(this.identity(), name, about, nowSec(), this.profiles.get(this.me)?.discover);
+    const cur = this.profiles.get(this.me);
+    const ev = profileEvent(this.identity(), name, about, nowSec(), cur?.discover, extrasOf(cur));
     await this.pool.publish(ev);
     this.profiles.set(this.me, parseProfile(ev));
   }
@@ -91,9 +95,67 @@ export class SocialClient {
   async setDiscover(card: Discover | null): Promise<void> {
     await this.loadProfiles([this.me], true);
     const cur = this.profiles.get(this.me);
-    const ev = profileEvent(this.identity(), cur?.name ?? 'Member', cur?.about ?? '', nowSec(), card ?? undefined);
+    const ev = profileEvent(this.identity(), cur?.name ?? 'Member', cur?.about ?? '', nowSec(), card ?? undefined, extrasOf(cur));
     await this.pool.publish(ev);
     this.profiles.set(this.me, parseProfile(ev));
+  }
+
+  /** Publishes the profile with new interests (topics for the For you feed). */
+  async setInterests(interests: string[]): Promise<void> {
+    await this.updateExtras({ interests });
+  }
+
+  /** Publishes (or with null removes) the Solana address people can pay. */
+  async setWallet(address: string | null): Promise<void> {
+    await this.updateExtras({ wallet: address ?? undefined });
+  }
+
+  private async updateExtras(change: Partial<Pick<Profile, 'interests' | 'wallet'>>): Promise<void> {
+    await this.loadProfiles([this.me], true);
+    const cur = this.profiles.get(this.me);
+    const ev = profileEvent(this.identity(), cur?.name ?? 'Member', cur?.about ?? '', nowSec(), cur?.discover, { ...extrasOf(cur), ...change });
+    await this.pool.publish(ev);
+    this.profiles.set(this.me, parseProfile(ev));
+  }
+
+  // -------------------------------------------------------------- for you
+
+  /** Posts tagged with the person's interests, newest first, plus posts from people they follow. */
+  async forYou(): Promise<FeedItem[]> {
+    await this.loadProfiles([this.me]);
+    const interests = this.profiles.get(this.me)?.interests ?? [];
+    if (!interests.length) return this.explore();
+    const lists = await Promise.allSettled([this.home(), ...interests.slice(0, 8).map((t) => this.tagged(t))]);
+    const seen = new Map<string, FeedItem>();
+    for (const r of lists) if (r.status === 'fulfilled') for (const i of r.value) if (!seen.has(i.event.id)) seen.set(i.event.id, i);
+    return [...seen.values()].sort((a, b) => b.event.created_at - a.event.created_at).slice(0, 100);
+  }
+
+  // -------------------------------------------------------------- market
+
+  /** Listings across relays, optionally in one category or matching text. */
+  async market(category?: MarketCategory, search?: string, before?: number): Promise<(MarketItem & { seller: Author })[]> {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (search?.trim()) params.set('q', search.trim().slice(0, 100));
+    if (before) params.set('before', String(before));
+    const qs = params.toString();
+    const items = (await this.pool.events(`/v1/relay/market${qs ? `?${qs}` : ''}`)).map(parseListing).filter((x): x is MarketItem => !!x);
+    await this.loadProfiles([...new Set(items.map((i) => i.event.pubkey))]);
+    return items.map((i) => ({ ...i, seller: this.author(i.event.pubkey) }));
+  }
+
+  /** Lists something for sale, uploading its photos first. */
+  async sell(category: MarketCategory, listing: Omit<Listing, 'images'>, photos: Uint8Array[] = []): Promise<CommunityEvent> {
+    const images = await this.uploadPublic(photos.slice(0, 4));
+    const ev = listingEvent(this.identity(), category, { ...listing, images }, nowSec());
+    await this.pool.publish(ev);
+    return ev;
+  }
+
+  /** Opens an encrypted conversation with a seller about a listing. */
+  async askSeller(item: MarketItem, text: string): Promise<void> {
+    await this.sendMessage(item.event.pubkey, `About “${item.listing.title}”: ${text}`, []);
   }
 
   // -------------------------------------------------------------- follows

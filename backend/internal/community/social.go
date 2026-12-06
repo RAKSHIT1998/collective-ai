@@ -3,6 +3,8 @@ package community
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	cp "github.com/collective-ai/collective/network/community"
@@ -255,4 +257,44 @@ func (s *Service) PruneStories(ctx context.Context) error {
 		_, err = tx.Exec(ctx, `DELETE FROM community_events WHERE kind='story' AND created_at <= $1`, since)
 		return err
 	})
+}
+
+// Market is the newest listings, optionally in one category and matching
+// q in the title or description.
+func (s *Service) Market(ctx context.Context, category, q string, before int64, limit int) ([]cp.Event, error) {
+	sql := `SELECT ` + eventCols + ` FROM community_events WHERE kind='listing' AND NOT deleted AND created_at < $1`
+	args := []any{beforeOr(before)}
+	if category != "" {
+		args = append(args, category)
+		sql += fmt.Sprintf(` AND channel=$%d`, len(args))
+	}
+	if q != "" {
+		args = append(args, "%"+likeEscape(q)+"%")
+		sql += fmt.Sprintf(` AND ((content::jsonb->>'title') ILIKE $%d OR (content::jsonb->>'description') ILIKE $%d)`, len(args), len(args))
+	}
+	args = append(args, limit)
+	sql += fmt.Sprintf(` ORDER BY created_at DESC, id LIMIT $%d`, len(args))
+	return s.query(ctx, sql, args...)
+}
+
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+// Activity counts public activity on this relay: people who posted,
+// reacted, shared or listed something in the last day, those events, all
+// known profiles and the open listings. DMs and group messages are left
+// out so that the numbers don't describe private traffic.
+func (s *Service) Activity(ctx context.Context) (map[string]int64, error) {
+	since := s.now().Add(-24 * time.Hour).Unix()
+	var authors, events, people, listings int64
+	err := s.DB.QueryRow(ctx, `SELECT
+		(SELECT count(DISTINCT pubkey) FROM community_events WHERE created_at > $1 AND kind IN ('post','repost','reaction','story','listing') AND NOT deleted),
+		(SELECT count(*) FROM community_events WHERE created_at > $1 AND kind IN ('post','repost','reaction','story','listing') AND NOT deleted),
+		(SELECT count(DISTINCT pubkey) FROM community_events WHERE kind='profile' AND NOT deleted),
+		(SELECT count(*) FROM community_events WHERE kind='listing' AND NOT deleted)`, since).Scan(&authors, &events, &people, &listings)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]int64{"active_people_24h": authors, "public_events_24h": events, "people": people, "listings": listings}, nil
 }

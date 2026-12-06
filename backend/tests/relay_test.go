@@ -135,7 +135,11 @@ func TestIndependentRelayFederatesAndServesSocialAPI(t *testing.T) {
 	}
 	indep.Mesh = mesh
 	mux := http.NewServeMux()
-	(&community.RelayAPI{Svc: indep, Name: "test relay", PowBits: testPowBits, Peers: mesh.Peers}).Mount(mux)
+	loc, err := community.ParseLocation("18.52,73.86,Pune")
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&community.RelayAPI{Svc: indep, Name: "test relay", PowBits: testPowBits, Peers: mesh.Peers, Location: loc}).Mount(mux)
 	srv := httptest.NewServer(httpx.RelayCORS(mux))
 	defer srv.Close()
 	c := relayClient{t, srv.URL}
@@ -299,6 +303,42 @@ func TestIndependentRelayFederatesAndServesSocialAPI(t *testing.T) {
 	stale["X-Collective-Ts"] = strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
 	if code, _ := c.do("GET", "/v1/relay/inbox", nil, stale); code != 401 {
 		t.Fatalf("stale signature: %d", code)
+	}
+
+	// Market: a listing is published, federates, and is found by category
+	// and by text; the seller's deletion removes it everywhere.
+	listing := cp.Sign(bob, cp.Event{Kind: cp.KindListing, Channel: "books", CreatedAt: now,
+		Content: `{"title":"Signed first edition","description":"Well kept, 1999 print","price":"25","currency":"USD","area":"Pune"}`})
+	if st := c.publish(listing, testPowBits); st != 201 {
+		t.Fatalf("listing: %d", st)
+	}
+	bad := cp.Sign(bob, cp.Event{Kind: cp.KindListing, Channel: "weapons", CreatedAt: now, Content: `{"title":"x","price":"1","currency":"USD"}`})
+	if st := c.publish(bad, testPowBits); st != 400 {
+		t.Fatalf("listing in an unknown category: %d", st)
+	}
+	for _, q := range []string{"/v1/relay/market", "/v1/relay/market?category=books", "/v1/relay/market?q=FIRST%20edition", "/v1/relay/market?q=1999"} {
+		if !contains(ids(c.get(q)["data"]), listing.ID) {
+			t.Fatalf("%s doesn't list the listing", q)
+		}
+	}
+	if contains(ids(c.get("/v1/relay/market?category=art")["data"]), listing.ID) || contains(ids(c.get("/v1/relay/market?q=50%25")["data"]), listing.ID) {
+		t.Fatal("listing matched the wrong category or search")
+	}
+	if code, _ := c.do("GET", "/v1/relay/market?category=nope", nil, nil); code != 400 {
+		t.Fatalf("unknown category: %d", code)
+	}
+	eventually(t, "the coordinator relay to receive the listing", func() bool { return coord.has(t, listing.ID) })
+	info = c.get("/v1/relay/info")
+	act := info["activity"].(map[string]any)
+	if act["listings"].(float64) < 1 || act["active_people_24h"].(float64) < 2 || info["location"].(map[string]any)["label"] != "Pune" {
+		t.Fatalf("info activity/location %v %v", act, info["location"])
+	}
+	sold := cp.Sign(bob, cp.Event{Kind: cp.KindDelete, CreatedAt: now + 1, Content: listing.ID})
+	if st := c.publish(sold, testPowBits); st != 201 {
+		t.Fatalf("delete listing: %d", st)
+	}
+	if contains(ids(c.get("/v1/relay/market")["data"]), listing.ID) {
+		t.Fatal("deleted listing still listed")
 	}
 
 	// Images: signed, proof of work over the hash, body must match the hash.

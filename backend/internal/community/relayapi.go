@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,9 @@ type RelayAPI struct {
 	Account func(r *http.Request) string
 	// ClientIP returns the caller's address for rate limiting.
 	ClientIP func(r *http.Request) string
+	// Location, when set, is where the operator says this relay runs
+	// (shown on maps). Optional and self-declared.
+	Location *Location
 	// Peers lists the relays this one federates with.
 	Peers func() []string
 
@@ -58,6 +62,7 @@ func (a *RelayAPI) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/relay/stats", read(a.stats))
 	mux.HandleFunc("GET /v1/relay/feed", read(a.feed))
 	mux.HandleFunc("GET /v1/relay/explore", read(a.explore))
+	mux.HandleFunc("GET /v1/relay/market", read(a.market))
 	mux.HandleFunc("GET /v1/relay/tags", read(a.tags))
 	mux.HandleFunc("GET /v1/relay/tags/{tag}", read(a.tagged))
 	mux.HandleFunc("GET /v1/relay/follows/{pubkey}", read(a.follows))
@@ -100,17 +105,30 @@ var (
 	errRelayQuota = httpx.E(413, "storage_quota", "this key has reached its storage limit on this relay")
 )
 
+// Location is a relay's self-declared place.
+type Location struct {
+	Lat   float64 `json:"lat"`
+	Lon   float64 `json:"lon"`
+	Label string  `json:"label,omitempty"`
+}
+
 func (a *RelayAPI) info(w http.ResponseWriter, r *http.Request) error {
 	peers := []string{}
 	if a.Peers != nil {
 		peers = a.Peers()
 	}
+	activity, err := a.Svc.Activity(r.Context())
+	if err != nil {
+		return err
+	}
 	httpx.JSON(w, 200, map[string]any{
+		"location": a.Location, "activity": activity,
 		"name": a.Name, "software": "collective-relay", "protocol": 1,
 		"pow_bits": a.PowBits, "upload_pow_bits": a.PowBits,
 		"max_blob_bytes": MaxBlobBytes, "blob_quota_bytes": UserBlobQuota,
 		"follows_network_moderation": a.Svc.netPub() != nil,
-		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg},
+		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing},
+		"market_categories":          cp.MarketCategories,
 		"peers":                      peers,
 	})
 	return nil
@@ -234,6 +252,23 @@ func (a *RelayAPI) explore(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	evs, err := a.Svc.Explore(r.Context(), int64Query(r, "before"), limit)
+	return data(w, evs, err)
+}
+
+func (a *RelayAPI) market(w http.ResponseWriter, r *http.Request) error {
+	limit, err := httpx.IntQuery(r, "limit", 50, 1, 200)
+	if err != nil {
+		return err
+	}
+	cat := r.URL.Query().Get("category")
+	if cat != "" && !slices.Contains(cp.MarketCategories, cat) {
+		return httpx.E(400, "bad_category", "unknown market category")
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(q) > 100 {
+		return httpx.E(400, "bad_query", "search text is too long")
+	}
+	evs, err := a.Svc.Market(r.Context(), cat, q, int64Query(r, "before"), limit)
 	return data(w, evs, err)
 }
 
@@ -484,4 +519,29 @@ func (l *memLimiter) allow(key string, perMin int) bool {
 	}
 	l.counts[key]++
 	return l.counts[key] <= perMin
+}
+
+// ParseLocation reads "lat,lon[,label]" (RELAY_LOCATION). Empty means none.
+func ParseLocation(s string) (*Location, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, nil
+	}
+	parts := strings.SplitN(s, ",", 3)
+	if len(parts) < 2 {
+		return nil, errors.New("RELAY_LOCATION must be lat,lon[,label]")
+	}
+	lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	lon, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	if err1 != nil || err2 != nil || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		return nil, errors.New("RELAY_LOCATION latitude must be -90..90 and longitude -180..180")
+	}
+	l := &Location{Lat: lat, Lon: lon}
+	if len(parts) == 3 {
+		l.Label = strings.TrimSpace(parts[2])
+		if len(l.Label) > 60 {
+			return nil, errors.New("RELAY_LOCATION label is longer than 60 characters")
+		}
+	}
+	return l, nil
 }

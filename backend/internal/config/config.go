@@ -53,6 +53,9 @@ type Config struct {
 	// RelayPeers are independent community relays to federate with
 	// (multiaddrs including /p2p/<peer id>).
 	RelayPeers []peer.AddrInfo
+	// RelayLocation is "lat,lon[,label]": where the operator says this
+	// relay runs, shown on the website's globe. Optional.
+	RelayLocation string
 	// RelayPowBits is the proof of work the open relay API asks of events.
 	RelayPowBits int
 }
@@ -155,6 +158,10 @@ func Load() (*Config, error) {
 	c.P2PListen = splitList(os.Getenv("P2P_LISTEN"))
 	c.P2PBootstrap = splitList(os.Getenv("P2P_BOOTSTRAP"))
 	c.P2PKeyFile = env("P2P_KEY_FILE", ".coordinator-p2p.key")
+	c.RelayLocation = os.Getenv("RELAY_LOCATION")
+	if err := checkLocation(c.RelayLocation); err != nil {
+		errs = append(errs, err)
+	}
 	c.RelayPowBits = 12
 	if v := os.Getenv("RELAY_POW_BITS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -252,4 +259,23 @@ func ParsePeers(list string) ([]peer.AddrInfo, error) {
 		out = append(out, *ai)
 	}
 	return out, nil
+}
+
+// checkLocation validates RELAY_LOCATION ("lat,lon[,label]"); the relay
+// API parses it with community.ParseLocation.
+func checkLocation(s string) error {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	p := strings.SplitN(s, ",", 3)
+	if len(p) < 2 {
+		return errors.New("RELAY_LOCATION must be lat,lon[,label]")
+	}
+	lat, e1 := strconv.ParseFloat(strings.TrimSpace(p[0]), 64)
+	lon, e2 := strconv.ParseFloat(strings.TrimSpace(p[1]), 64)
+	if e1 != nil || e2 != nil || lat < -90 || lat > 90 || lon < -180 || lon > 180 || (len(p) == 3 && len(strings.TrimSpace(p[2])) > 60) {
+		return errors.New("RELAY_LOCATION must be lat,lon[,label] with a valid latitude and longitude and a label of at most 60 characters")
+	}
+	return nil
 }

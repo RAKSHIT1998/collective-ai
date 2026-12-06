@@ -36,6 +36,7 @@ const (
 	KindRepost   = "repost"   // reply_to: the event shared; content: optional quote
 	KindStory    = "story"    // content: text and/or image tokens; gone 24 h after created_at
 	KindGroupMsg = "gmsg"     // channel: group id; content: JSON {v, epoch, nonce, ciphertext} under the group key
+	KindListing  = "listing"  // channel: market category; content: JSON Listing; removed with a delete
 )
 
 const (
@@ -45,6 +46,63 @@ const (
 	// StoryTTL is how long a story lives; relays drop it afterwards.
 	StoryTTL = 24 * time.Hour
 )
+
+const (
+	MaxInterests   = 12
+	MaxListingSize = 4096
+)
+
+var (
+	priceRe    = regexp.MustCompile(`^(0|[1-9][0-9]{0,11})(\.[0-9]{1,9})?$`)
+	currencyRe = regexp.MustCompile(`^[A-Z]{3,5}$`)
+	b58Re      = regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{32,44}$`)
+)
+
+// IsSolanaAddress reports whether s is a base58 string that decodes to 32 bytes.
+func IsSolanaAddress(s string) bool {
+	if !b58Re.MatchString(s) {
+		return false
+	}
+	b, ok := base58Decode(s)
+	return ok && len(b) == 32
+}
+
+func base58Decode(s string) ([]byte, bool) {
+	const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+	out := []byte{}
+	for _, c := range []byte(s) {
+		v := strings.IndexByte(alphabet, c)
+		if v < 0 {
+			return nil, false
+		}
+		carry := v
+		for i := len(out) - 1; i >= 0; i-- {
+			carry += int(out[i]) * 58
+			out[i] = byte(carry & 0xff)
+			carry >>= 8
+		}
+		for carry > 0 {
+			out = append([]byte{byte(carry & 0xff)}, out...)
+			carry >>= 8
+		}
+	}
+	for _, c := range []byte(s) {
+		if c != '1' {
+			break
+		}
+		out = append([]byte{0}, out...)
+	}
+	return out, true
+}
+
+func isCategory(c string) bool {
+	for _, m := range MarketCategories {
+		if c == m {
+			return true
+		}
+	}
+	return false
+}
 
 var groupRe = regexp.MustCompile(`^g[0-9a-f]{30}$`)
 
@@ -89,7 +147,44 @@ type Profile struct {
 	About    string    `json:"about,omitempty"`
 	X25519   string    `json:"x25519"` // encryption key for direct messages, base64url
 	Discover *Discover `json:"discover,omitempty"`
+	// Interests are topics the person follows, shown on their profile and
+	// used by apps to build a "for you" feed. Public.
+	Interests []string `json:"interests,omitempty"`
+	// Bot marks an automated account. Apps label its posts.
+	Bot bool `json:"bot,omitempty"`
+	// Wallet is a Solana address (base58) the person publishes to receive
+	// payments. Public; the private key never leaves their device.
+	Wallet string `json:"wallet,omitempty"`
 }
+
+// Listing is something offered for sale in the market. Public. Buyers
+// contact the seller with an encrypted message; payment is arranged
+// between them (optionally to Pay, a Solana address).
+type Listing struct {
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Price       string   `json:"price"`    // decimal, e.g. "12.50"
+	Currency    string   `json:"currency"` // e.g. SOL, USD, EUR, INR
+	Images      []string `json:"images,omitempty"`
+	Area        string   `json:"area,omitempty"` // coarse, typed by the seller
+	Condition   string   `json:"condition,omitempty"`
+	Pay         string   `json:"pay,omitempty"` // Solana address for payment
+}
+
+// EventImages returns the image hashes an event's content refers to.
+func EventImages(kind, content string) []string {
+	if kind == KindListing {
+		var l Listing
+		if json.Unmarshal([]byte(content), &l) != nil {
+			return nil
+		}
+		return l.Images
+	}
+	return ImageRefs(content)
+}
+
+// MarketCategories are the channels a listing may use.
+var MarketCategories = []string{"electronics", "fashion", "home", "vehicles", "books", "art", "services", "digital", "sports", "other"}
 
 // Discover is an opt-in card for meeting people (friends, dating,
 // networking). Public: anything here can be seen by anyone.
@@ -181,6 +276,35 @@ func Validate(e Event, now time.Time) error {
 				if n := utf8.RuneCountInString(t); n == 0 || n > 30 {
 					return invalid("profile interests")
 				}
+			}
+		}
+		if len(p.Interests) > MaxInterests {
+			return invalid("profile interests")
+		}
+		for _, t := range p.Interests {
+			if n := utf8.RuneCountInString(t); n == 0 || n > 30 {
+				return invalid("profile interests")
+			}
+		}
+		if p.Wallet != "" && !IsSolanaAddress(p.Wallet) {
+			return invalid("profile wallet")
+		}
+	case KindListing:
+		if !isCategory(e.Channel) || e.Recipient != "" || e.ReplyTo != "" || len(e.Content) > MaxListingSize {
+			return invalid("listing fields")
+		}
+		var l Listing
+		if err := json.Unmarshal([]byte(e.Content), &l); err != nil {
+			return invalid("listing content")
+		}
+		if t := utf8.RuneCountInString(strings.TrimSpace(l.Title)); t == 0 || t > 100 || utf8.RuneCountInString(l.Description) > 2000 ||
+			!priceRe.MatchString(l.Price) || !currencyRe.MatchString(l.Currency) || len(l.Images) > MaxImages ||
+			utf8.RuneCountInString(l.Area) > 60 || utf8.RuneCountInString(l.Condition) > 30 || (l.Pay != "" && !IsSolanaAddress(l.Pay)) {
+			return invalid("listing content")
+		}
+		for _, h := range l.Images {
+			if !isID(h) {
+				return invalid("listing image")
 			}
 		}
 	case KindPost:
