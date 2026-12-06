@@ -33,6 +33,7 @@ import (
 	cp "github.com/collective-ai/collective/network/community"
 	"github.com/collective-ai/collective/network/protocol"
 	"golang.org/x/crypto/curve25519"
+	"golang.org/x/crypto/hkdf"
 )
 
 // Feed is one source a bot reads.
@@ -118,10 +119,15 @@ type Item struct {
 
 // Runner publishes bots' headlines to relays.
 type Runner struct {
-	Bots      []Bot
-	Relays    []string // relay base URLs
-	KeyDir    string   // where each bot's key file lives
-	StateFile string   // headlines already posted
+	Bots   []Bot
+	Relays []string // relay base URLs
+	KeyDir string   // where each bot's key file lives
+	// Seed, when set (at least 32 secret bytes), derives each bot's keys
+	// instead of making random ones, for hosts whose disk doesn't last.
+	Seed []byte
+	// Pace is a pause after each post (relays limit uploads per address).
+	Pace      time.Duration
+	StateFile string // headlines already posted
 	MaxAge    time.Duration
 	PerFeed   int  // most new headlines posted per feed per run
 	NoImages  bool // post text only (saves the bots' storage quota on relays)
@@ -179,6 +185,16 @@ func (r *Runner) loadKeys(id string) (ed25519.PrivateKey, []byte, *keys, error) 
 		if err := json.Unmarshal(b, &k); err != nil || len(k.Seed) != ed25519.SeedSize || len(k.X25519) != 32 {
 			return nil, nil, nil, fmt.Errorf("%s is not a newsbot key file", path)
 		}
+	case errors.Is(err, os.ErrNotExist) && len(r.Seed) > 0:
+		// Derived keys: the same bot identities after the key directory is lost
+		// (hosts with no lasting disk). The account password and recovery
+		// code are derived too, so the bot can claim its username again.
+		k.Seed, k.X25519 = derive(r.Seed, "ed25519\n"+id, 32), derive(r.Seed, "x25519\n"+id, 32)
+		k.AccountPassword = protocol.B64(derive(r.Seed, "password\n"+id, 24))
+		k.RecoveryCode = recoveryCodeFrom(derive(r.Seed, "recovery\n"+id, 20))
+		if err := r.saveKeys(id, &k); err != nil {
+			return nil, nil, nil, err
+		}
 	case errors.Is(err, os.ErrNotExist):
 		k.Seed, k.X25519 = make([]byte, ed25519.SeedSize), make([]byte, 32)
 		if _, err := rand.Read(k.Seed); err != nil {
@@ -198,6 +214,12 @@ func (r *Runner) loadKeys(id string) (ed25519.PrivateKey, []byte, *keys, error) 
 		return nil, nil, nil, err
 	}
 	return ed25519.NewKeyFromSeed(k.Seed), pub, &k, nil
+}
+
+func derive(seed []byte, info string, n int) []byte {
+	out := make([]byte, n)
+	_, _ = io.ReadFull(hkdf.New(sha256.New, seed, nil, []byte("collective-newsbot-v1\n"+info)), out)
+	return out
 }
 
 func (r *Runner) loadState() {
@@ -293,6 +315,13 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 				r.seen[key] = r.now().Unix()
 				posted++
 				n++
+				if r.Pace > 0 { // stay under the relay's per-address limits
+					select {
+					case <-ctx.Done():
+						return posted, ctx.Err()
+					case <-time.After(r.Pace):
+					}
+				}
 			}
 		}
 	}

@@ -38,3 +38,26 @@ func TestAccountFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// With a seed, the bots' keys (and their login) come back the same after the
+// key directory is lost.
+func TestSeedDerivesTheSameBots(t *testing.T) {
+	seed := make([]byte, 32)
+	seed[0] = 7
+	a := &Runner{Seed: seed, KeyDir: t.TempDir()}
+	b := &Runner{Seed: seed, KeyDir: t.TempDir()}
+	c := &Runner{Seed: append([]byte{8}, seed[1:]...), KeyDir: t.TempDir()}
+	pa, _, ka, err := a.loadKeys("world")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, _, kb, _ := b.loadKeys("world")
+	pc, _, _, _ := c.loadKeys("world")
+	po, _, _, _ := a.loadKeys("tech")
+	if !pa.Equal(pb) || ka.AccountPassword != kb.AccountPassword || ka.RecoveryCode != kb.RecoveryCode || len(ka.RecoveryCode) != 32 {
+		t.Fatal("same seed gave different bots")
+	}
+	if pa.Equal(pc) || pa.Equal(po) {
+		t.Fatal("different seed or bot gave the same key")
+	}
+}

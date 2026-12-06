@@ -253,7 +253,7 @@ and `COLLECTIVE_BOOTSTRAP_PEERS` on workers.
 [Security](docs/security/threat-model.md) ·
 [Mobile background](docs/mobile/background.md) · [Phone GPUs](docs/mobile/phone-gpu.md) ·
 [Operations](docs/operations.md) · [Simulation](docs/simulation.md) ·
-[P2P](docs/p2p.md) · [Community](docs/community.md) · [Verification](docs/verification.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
+[P2P](docs/p2p.md) · [Community](docs/community.md) · [Free hosting](docs/deploy-free.md) · [Verification](docs/verification.md) · [Decisions](docs/adr) · [Status](docs/STATUS.md)
 
 ## Security
 

@@ -29,6 +29,9 @@ export class RelayPool {
   private inboxCursors = new Map<string, number>();
   private groupCursors = new Map<string, number>();
 
+  /** Called with every event a relay accepted (the apps keep their person's own; see keepsake.ts). */
+  onPublished?: (ev: CommunityEvent) => void;
+
   constructor(private endpoints: () => RelayEndpoint[], private fetchImpl: typeof fetch = (input, init) => fetch(input, init), private timeoutMs = 15000) {}
 
   get urls(): string[] {
@@ -100,6 +103,7 @@ export class RelayPool {
       else out.failed.push({ url: eps[i].url, error: r.reason instanceof Error ? r.reason.message : String(r.reason) });
     });
     if (out.accepted === 0) throw new Error(out.failed[0]?.error ?? 'No relay is configured.');
+    try { this.onPublished?.(ev); } catch { /* keeping a copy is best effort */ }
     return out;
   }
 

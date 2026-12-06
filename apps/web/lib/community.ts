@@ -6,6 +6,7 @@
 // a passphrase-encrypted backup file to move or protect it.
 import { CommunityIdentity, makeBackup, newIdentity, openBackup } from '@core/community';
 import { RelayPool } from '@core/relays';
+import { harvest, kvKeepsake, reseed } from '@core/keepsake';
 import { SocialClient } from '@core/socialClient';
 import { DeviceStore, kvDeviceStore } from '@core/forwardSecrecy';
 import { COORDINATOR } from './api';
@@ -46,7 +47,7 @@ export function deviceStore(id: CommunityIdentity): DeviceStore {
 
 export function forgetIdentity() {
   const id = loadIdentity();
-  if (id) deviceStore(id).clear();
+  if (id) { deviceStore(id).clear(); keepsake(id.pubkey).clear(); }
   localStorage.removeItem(ID_KEY);
   localStorage.removeItem(HANDLE_KEY);
 }
@@ -96,10 +97,34 @@ export function relayUrls(): string[] {
   return [...new Set([COORDINATOR, ...loadRelays()])];
 }
 
+const kv = {
+  get: (k: string) => localStorage.getItem(k),
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage full */ } },
+  del: (k: string) => localStorage.removeItem(k),
+};
+
+/** This browser's copy of a person's own signed events, to put back on a relay that lost them. */
+export const keepsake = (pubkey: string) => kvKeepsake(kv, pubkey);
+
+/** A pool over this browser's relays that keeps a copy of every event it publishes. */
+export function relayPool(): RelayPool {
+  const pool = new RelayPool(() => relayUrls().map((url) => ({ url })));
+  pool.onPublished = (ev) => keepsake(ev.pubkey).record(ev);
+  return pool;
+}
+
 /** A relay pool for the account screens, before anyone is signed in. */
-export const accountRelays = () => new RelayPool(() => relayUrls().map((url) => ({ url })));
+export const accountRelays = relayPool;
+
+/** Copies this person's events from the relays and puts back any a relay is missing. */
+export async function restoreOwnEvents(id: CommunityIdentity): Promise<number> {
+  const pool = relayPool();
+  const k = keepsake(id.pubkey);
+  await harvest(pool, k, id.pubkey);
+  return reseed(pool, k, Math.floor(Date.now() / 1000));
+}
 
 export function makeClient(id: CommunityIdentity): SocialClient {
-  const pool = new RelayPool(() => relayUrls().map((url) => ({ url })));
+  const pool = relayPool();
   return new SocialClient(pool, () => id, random, deviceStore(id));
 }

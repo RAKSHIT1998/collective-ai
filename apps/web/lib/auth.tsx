@@ -10,12 +10,11 @@ import { fingerprint, newIdentity } from '@core/community';
 import {
   claimAccount, handleProblem, isHandleFree, logIn, normaliseHandle, passwordProblem, recoverAccount,
 } from '@core/account';
-import { accountRelays, importBackup, makeClient, random, relayUrls, saveHandle, saveIdentity } from './community';
+import { accountRelays, importBackup, relayPool, makeClient, random, relayUrls, saveHandle, saveIdentity } from './community';
 import { errText } from './communityUi';
 import { InterestPicker } from './communityViews';
 import { QrCode } from './qrCode';
 import { LINK_TTL, linkCleanup, linkCode, linkUrl, newLinkKey, receiveLink } from '@core/deviceLink';
-import { RelayPool } from '@core/relays';
 
 type Mode = 'login' | 'signup' | 'forgot' | 'key' | 'qr';
 
@@ -208,7 +207,7 @@ function QrLogin({ onDone, onBack }: { onDone: (id: CommunityIdentity, handle: s
   const [started, setStarted] = useState(() => Date.now());
   const [got, setGot] = useState<ReturnType<typeof receiveLink>>(null);
   const [expired, setExpired] = useState(false);
-  const pool = useRef(new RelayPool(() => relayUrls().map((url) => ({ url })))).current;
+  const pool = useRef(relayPool()).current;
   const url = typeof window === 'undefined' ? '' : linkUrl(`${window.location.origin}/community/link`, key);
   useEffect(() => {
     if (got) return;
@@ -230,7 +229,7 @@ function QrLogin({ onDone, onBack }: { onDone: (id: CommunityIdentity, handle: s
         <h2 className="ig-h">Log in as {got.handle ? `@${got.handle}` : 'this account'}?</h2>
         <p className="ig-sub">Key fingerprint <span className="mono">{fingerprint(got.identity.pubkey)}</span>. Only continue if this is your account.</p>
         <button className="ig-btn" onClick={async () => {
-          const p = new RelayPool(() => relayUrls().map((u) => ({ url: u })));
+          const p = relayPool();
           await p.publish(linkCleanup(got.identity, got.message, Math.floor(Date.now() / 1000))).catch(() => {});
           onDone(got.identity, got.handle);
         }}>Log in</button>

@@ -11,7 +11,7 @@ import type { RelayInfo } from '@core/relays';
 import type { Author, Conversation, Device, DiscoverCard, FeedItem, Group, GroupChatMessage, SocialClient, Stats, StoryGroup } from '@core/socialClient';
 import { SocialClient as SC } from '@core/socialClient';
 import {
-  exportBackup, forgetIdentity, loadHandle, loadIdentity, loadRelays, makeClient, normaliseRelay, random, relayUrls, saveHandle, saveRelays,
+  exportBackup, forgetIdentity, loadHandle, loadIdentity, loadRelays, makeClient, normaliseRelay, random, relayUrls, restoreOwnEvents, saveHandle, saveRelays,
 } from '@/lib/community';
 import { COORDINATOR } from '@/lib/api';
 import { REPO, GlobeHero } from '@/lib/fx';
@@ -777,8 +777,14 @@ export default function CommunityPage() {
   useEffect(() => { setId(loadIdentity()); setHandleState(loadHandle()); }, []);
   const social = useMemo(() => (id ? makeClient(id) : null), [id]);
   // Publish this device's message key (and rotate it daily) so people can send it forward-secret messages.
-  useEffect(() => { if (social) void social.ensureDevice().catch(() => {}); }, [social]);
-  useInterval(() => { if (social) void social.ensureDevice().catch(() => {}); }, 60 * 60 * 1000);
+  // Each hour: the day's message key, and putting back this person's own
+  // events on any relay that lost them (free hosting can restart empty).
+  const upkeep = useCallback(() => {
+    if (!social || !id) return;
+    void social.ensureDevice().catch(() => {}).then(() => restoreOwnEvents(id)).catch(() => {});
+  }, [social, id]);
+  useEffect(upkeep, [upkeep]);
+  useInterval(upkeep, 60 * 60 * 1000);
   const toast = useCallback((s: string) => { setToastMsg(s); setTimeout(() => setToastMsg((m) => (m === s ? null : m)), 3500); }, []);
   const setHandle = useCallback((h: string) => { saveHandle(h); setHandleState(h); }, []);
   useEffect(() => {

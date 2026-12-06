@@ -33,6 +33,10 @@ func NewRecoveryCode() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
+	return recoveryCodeFrom(b), nil
+}
+
+func recoveryCodeFrom(b []byte) string {
 	var out strings.Builder
 	bits, val := 0, 0
 	for _, c := range b {
@@ -44,7 +48,7 @@ func NewRecoveryCode() (string, error) {
 		}
 		val &= 1<<bits - 1
 	}
-	return out.String(), nil
+	return out.String()
 }
 
 func accountAAD(handle string) []byte { return []byte("collective-account-v1\n" + handle) }

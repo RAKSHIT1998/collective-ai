@@ -11,11 +11,15 @@
 //	NEWSBOT_INTERVAL  how often to check feeds (default 15m)
 //	NEWSBOT_PER_FEED  most new headlines per feed per check (default 5)
 //	NEWSBOT_IMAGES    "off" posts text only (default: attach the feed's picture)
+//	NEWSBOT_PACE      pause after each post, e.g. 4s (relays limit uploads per address)
+//	NEWSBOT_SEED      base64 secret (32+ bytes): derive the bots' keys from it, for hosts with no lasting disk
 package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -81,7 +85,21 @@ func run() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	r := &newsbot.Runner{Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf, NoImages: os.Getenv("NEWSBOT_IMAGES") == "off", LocalImages: os.Getenv("NEWSBOT_IMAGES") == "local"}
+	var seed []byte
+	if v := os.Getenv("NEWSBOT_SEED"); v != "" {
+		var err error
+		if seed, err = base64.StdEncoding.DecodeString(v); err != nil || len(seed) < 32 {
+			return errors.New("NEWSBOT_SEED must be at least 32 bytes, base64")
+		}
+	}
+	var pace time.Duration
+	if v := os.Getenv("NEWSBOT_PACE"); v != "" {
+		var err error
+		if pace, err = time.ParseDuration(v); err != nil || pace < 0 {
+			return errors.New("NEWSBOT_PACE must be a duration such as 4s")
+		}
+	}
+	r := &newsbot.Runner{Seed: seed, Pace: pace, Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf, NoImages: os.Getenv("NEWSBOT_IMAGES") == "off", LocalImages: os.Getenv("NEWSBOT_IMAGES") == "local"}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
