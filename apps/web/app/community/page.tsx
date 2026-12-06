@@ -143,9 +143,8 @@ function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
           <Avatar a={shown.author} size={32} />
         </button>
         <div className="who">
-          <b onClick={() => onPerson(shown.author.pubkey)}>{name}</b>
-          {shown.author.profile?.bot ? <span className="fx-bot" title="Automated account">BOT</span> : null}
-          <span> · {ago(shown.event.created_at)}{shown.event.reply_to ? ' · reply' : ''}</span>
+          <b onClick={() => onPerson(shown.author.pubkey)} title={shown.author.profile?.bot ? 'Automated account: posts headlines from public feeds' : undefined}>{name}</b>
+                    <span> · {ago(shown.event.created_at)}{shown.event.reply_to ? ' · reply' : ''}</span>
         </div>
         {item.mine && !item.original ? <button className="ig-icon" aria-label="Delete post" onClick={() => { if (confirm('Delete this post from every relay that receives the deletion?')) void act(() => social.remove(item.event.id), 'Deleted'); }}><Icon name="trash" size={20} /></button> : null}
       </div>
@@ -168,7 +167,7 @@ function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
         <button className="ig-icon" style={{ marginLeft: 'auto' }} aria-label="Share" onClick={() => void sharePost(shown.event.id, body.text, toast)}><Icon name="share" /></button>
       </div>
       <div className="ig-likes">{hearts === 1 ? '1 like' : `${hearts} likes`}</div>
-      {(body.images.length || yt) && body.text ? <div className="ig-cap"><b onClick={() => onPerson(shown.author.pubkey)}>{name}</b><RichText text={body.text} onTag={onTag} /></div> : null}
+      {(body.images.length || yt) && body.text ? <div className="ig-cap"><b onClick={() => onPerson(shown.author.pubkey)} title={shown.author.profile?.bot ? 'Automated account: posts headlines from public feeds' : undefined}>{name}</b><RichText text={body.text} onTag={onTag} /></div> : null}
       {stats?.replies ? <button className="ig-more" onClick={reply}>{stats.replies === 1 ? 'View 1 reply' : `View all ${stats.replies} replies`}</button> : null}
     </article>
   );
@@ -345,7 +344,7 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
         <div style={{ minWidth: 0 }}>
           <div className="top">
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{username ? username : nameOf(author)}</span>
-            {p?.bot ? <span className="fx-bot">BOT</span> : null}
+            {p?.bot ? <span className="fx-bot">Automated</span> : null}
             {me ? <>
               <button className="fx-btn small ghost" onClick={() => setEdit(true)}>Edit profile</button>
               <button className="fx-btn small ghost" onClick={() => setEditInterests(true)}>Interests</button>

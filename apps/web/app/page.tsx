@@ -34,7 +34,7 @@ function LiveTicker() {
   if (!items.length) return null;
   const row = items.map((p) => (
     <Link key={p.id} href="/community" className="fx-tick">
-      <b>{p.name}</b>{p.bot ? <em>BOT</em> : null}<span>{p.text}</span><small>{ago(p.at)}</small>
+      <b title={p.bot ? 'Automated account' : undefined}>{p.name}</b><span>{p.text}</span><small>{ago(p.at)}</small>
     </Link>
   ));
   return (

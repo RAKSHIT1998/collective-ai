@@ -19,9 +19,8 @@ function ReadOnlyPost({ item, social }: { item: FeedItem; social: SocialClient }
       <div className="ig-head">
         <Avatar a={shown.author} size={32} />
         <div className="who">
-          <b>{nameOf(shown.author)}</b>
-          {shown.author.profile?.bot ? <span className="fx-bot" title="Automated account">BOT</span> : null}
-          <span> · {ago(shown.event.created_at)}</span>
+          <b title={shown.author.profile?.bot ? 'Automated account: posts headlines from public feeds' : undefined}>{nameOf(shown.author)}</b>
+                    <span> · {ago(shown.event.created_at)}</span>
         </div>
       </div>
       {body.images.length ? (

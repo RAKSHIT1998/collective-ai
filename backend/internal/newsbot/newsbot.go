@@ -55,50 +55,50 @@ type Bot struct {
 
 // DefaultBots are public feeds publishers offer for syndication.
 var DefaultBots = []Bot{
-	{ID: "world", Handle: "worldnews", Name: "World News 🤖", Interests: []string{"news", "world"},
+	{ID: "world", Handle: "worldnews", Name: "World News", Interests: []string{"news", "world"},
 		About: "Automated account: world headlines from public news feeds, with a link to each source. Not written or checked by people.",
 		Feeds: []Feed{
 			{URL: "https://feeds.bbci.co.uk/news/world/rss.xml", Source: "BBC News", Tags: []string{"news", "world"}},
 			{URL: "https://www.theguardian.com/world/rss", Source: "The Guardian", Tags: []string{"news", "world"}},
 		}},
-	{ID: "tech", Handle: "technews", Name: "Tech News 🤖", Interests: []string{"tech", "ai"},
+	{ID: "tech", Handle: "technews", Name: "Tech News", Interests: []string{"tech", "ai"},
 		About: "Automated account: technology headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://feeds.arstechnica.com/arstechnica/index", Source: "Ars Technica", Tags: []string{"tech"}},
 			{URL: "https://hnrss.org/frontpage", Source: "Hacker News", Tags: []string{"tech"}},
 			{URL: "https://feeds.bbci.co.uk/news/technology/rss.xml", Source: "BBC News", Tags: []string{"tech"}},
 		}},
-	{ID: "science", Handle: "sciencenews", Name: "Science News 🤖", Interests: []string{"science", "space"},
+	{ID: "science", Handle: "sciencenews", Name: "Science News", Interests: []string{"science", "space"},
 		About: "Automated account: science headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://www.sciencedaily.com/rss/all.xml", Source: "ScienceDaily", Tags: []string{"science"}},
 			{URL: "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", Source: "BBC News", Tags: []string{"science"}},
 		}},
-	{ID: "business", Handle: "businessnews", Name: "Business News 🤖", Interests: []string{"business", "finance"},
+	{ID: "business", Handle: "businessnews", Name: "Business News", Interests: []string{"business", "finance"},
 		About: "Automated account: business headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://feeds.bbci.co.uk/news/business/rss.xml", Source: "BBC News", Tags: []string{"business"}},
 			{URL: "https://www.theguardian.com/business/rss", Source: "The Guardian", Tags: []string{"business"}},
 		}},
-	{ID: "sports", Handle: "sportsnews", Name: "Sports 🤖", Interests: []string{"sports", "football", "cricket"},
+	{ID: "sports", Handle: "sportsnews", Name: "Sports", Interests: []string{"sports", "football", "cricket"},
 		About: "Automated account: sports headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://feeds.bbci.co.uk/sport/rss.xml", Source: "BBC Sport", Tags: []string{"sports"}},
 			{URL: "https://www.theguardian.com/sport/rss", Source: "The Guardian", Tags: []string{"sports"}},
 		}},
-	{ID: "culture", Handle: "culturenews", Name: "Culture & Entertainment 🤖", Interests: []string{"movies", "music", "art"},
+	{ID: "culture", Handle: "culturenews", Name: "Culture & Entertainment", Interests: []string{"movies", "music", "art"},
 		About: "Automated account: film, music and arts headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", Source: "BBC News", Tags: []string{"culture"}},
 			{URL: "https://www.theguardian.com/culture/rss", Source: "The Guardian", Tags: []string{"culture"}},
 		}},
-	{ID: "photos", Handle: "photooftheday", Name: "Photo of the Day 🤖", Interests: []string{"photography", "space", "art"},
+	{ID: "photos", Handle: "photooftheday", Name: "Photo of the Day", Interests: []string{"photography", "space", "art"},
 		About: "Automated account: pictures of the day from NASA and Wikimedia Commons, with credit and a link to each.",
 		Feeds: []Feed{
 			{URL: "https://www.nasa.gov/feeds/iotd-feed/", Source: "NASA Image of the Day", Tags: []string{"photography", "space"}},
 			{URL: "https://commons.wikimedia.org/w/api.php?action=featuredfeed&feed=potd&feedformat=rss&language=en", Source: "Wikimedia Commons", Tags: []string{"photography"}},
 		}},
-	{ID: "videos", Handle: "newsvideos", Name: "News Videos 🤖", Interests: []string{"news", "science", "space"},
+	{ID: "videos", Handle: "newsvideos", Name: "News Videos", Interests: []string{"news", "science", "space"},
 		About: "Automated account: new videos from public YouTube channels of news and science publishers. Shows the thumbnail and a link; the video plays from YouTube.",
 		Feeds: []Feed{
 			{URL: "https://www.youtube.com/feeds/videos.xml?channel_id=UC16niRr50-MSBwiO3YDb3RA", Source: "BBC News on YouTube", Tags: []string{"video", "news"}},

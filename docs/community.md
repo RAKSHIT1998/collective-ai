@@ -73,7 +73,7 @@ An event is one of these kinds:
   replaces the older one, and moving to a new name frees the old one.
 
 A profile may also carry `interests` (up to 12 topics, used for the For you
-feed), `bot: true` (automated accounts, shown with a BOT badge) and `wallet`
+feed), `bot: true` (automated accounts: labelled "Automated" on their profile and in hover text, not in the feed) and `wallet`
 (a Solana address people can pay).
 
 Each event has:
