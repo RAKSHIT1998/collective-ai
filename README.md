@@ -152,6 +152,13 @@ password" works. Lose both and the account is gone. See
 up to 4 photos). Buyers message the seller end-to-end encrypted. Relays hold
 no money and settle no disputes.
 
+**Private messages that stay private.** Chats are end-to-end encrypted and
+forward secret: each device deletes its message keys after about a week, so
+messages can't be opened later from the relays even by someone who steals
+your password, recovery code or key backup. Add a browser by scanning a QR
+code from a logged-in phone, no password typed; see and remove devices in
+Settings.
+
 **Wallet.** A non-custodial Solana wallet in the browser, separate from
 your community key, encrypted at rest with your passphrase (scrypt +
 XChaCha20-Poly1305). It runs on devnet/testnet only; mainnet is switched off

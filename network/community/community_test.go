@@ -153,6 +153,14 @@ func TestSocialKinds(t *testing.T) {
 	img := "{{image:" + strings.Repeat("cd", 32) + "}}"
 	gid := "g" + strings.Repeat("0f", 15)
 	env := `{"v":1,"epoch":0,"nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}`
+	dev := "0123456789abcdef"
+	key32 := protocol.B64(make([]byte, 32))
+	prekey := func(exp int64) string {
+		return `{"v":1,"x25519":"` + key32 + `","expires":` + strconv.FormatInt(exp, 10) + `}`
+	}
+	dm2 := func(d string) string {
+		return `{"v":2,"eph":"` + key32 + `","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy","keys":[{"d":"` + d + `","p":"` + key32 + `","n":"bm9uY2U","w":"d3JhcA"}]}`
+	}
 	cases := []struct {
 		name string
 		e    Event
@@ -173,6 +181,14 @@ func TestSocialKinds(t *testing.T) {
 		{"story empty", Event{Kind: KindStory, Content: " "}, false},
 		{"group msg", Event{Kind: KindGroupMsg, Channel: gid, Content: env}, true},
 		{"group msg plaintext", Event{Kind: KindGroupMsg, Channel: gid, Content: "hi"}, false},
+		{"prekey", Event{Kind: KindPrekey, Channel: dev, Content: prekey(now.Unix() + 86400)}, true},
+		{"prekey bad device", Event{Kind: KindPrekey, Channel: "phone", Content: prekey(now.Unix() + 86400)}, false},
+		{"prekey already expired", Event{Kind: KindPrekey, Channel: dev, Content: prekey(now.Unix() - 1)}, false},
+		{"prekey too long-lived", Event{Kind: KindPrekey, Channel: dev, Content: prekey(now.Unix() + 31*86400)}, false},
+		{"dm v2", Event{Kind: KindDM, Recipient: otherPub, Content: dm2(dev)}, true},
+		{"dm v2 bad device", Event{Kind: KindDM, Recipient: otherPub, Content: dm2("x")}, false},
+		{"dm v2 no keys", Event{Kind: KindDM, Recipient: otherPub, Content: `{"v":2,"eph":"` + key32 + `","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy","keys":[]}`}, false},
+		{"dm v3", Event{Kind: KindDM, Recipient: otherPub, Content: `{"v":3,"nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}`}, false},
 		{"group msg bad id", Event{Kind: KindGroupMsg, Channel: "general", Content: env}, false},
 		{"discover", Event{Kind: KindProfile, Content: `{"name":"Ada","x25519":"` + protocol.B64(make([]byte, 32)) + `","discover":{"intent":"friends","interests":["hiking"],"area":"Lisbon"}}`}, true},
 		{"profile interests bot wallet", Event{Kind: KindProfile, Content: `{"name":"World News","x25519":"` + protocol.B64(make([]byte, 32)) + `","interests":["news","tech"],"bot":true,"wallet":"11111111111111111111111111111111"}`}, true},

@@ -38,7 +38,30 @@ const (
 	KindGroupMsg = "gmsg"     // channel: group id; content: JSON {v, epoch, nonce, ciphertext} under the group key
 	KindListing  = "listing"  // channel: market category; content: JSON Listing; removed with a delete
 	KindAccount  = "account"  // channel: username; content: JSON Account (the key, encrypted on device); the newest per author counts
+	KindPrekey   = "prekey"   // channel: device id; content: JSON Prekey, a short-lived DM key of one of the author's devices
 )
+
+// Prekey is a device's current message key. Senders encrypt each DM to
+// the recipient's live prekeys (v2 DMs); the device deletes the private
+// half about a week later, so a key stolen after that can't open the
+// messages stored on relays (forward secrecy).
+type Prekey struct {
+	V       int    `json:"v"`
+	X25519  string `json:"x25519"`
+	Expires int64  `json:"expires"`
+}
+
+const (
+	// MaxPrekeyLife bounds how long a published prekey may be used.
+	MaxPrekeyLife = 30 * 24 * 60 * 60
+	// MaxDMKeys bounds the devices one v2 DM is encrypted to.
+	MaxDMKeys = 16
+)
+
+var deviceRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// IsDeviceID reports whether s is a device id (16 lowercase hex characters).
+func IsDeviceID(s string) bool { return deviceRe.MatchString(s) }
 
 const (
 	MaxFollows   = 2000
@@ -350,6 +373,17 @@ func Validate(e Event, now time.Time) error {
 		if err := json.Unmarshal([]byte(e.Content), &a); err != nil || a.V != 1 || !validSealed(a.Password, true) || !validSealed(a.Recovery, false) {
 			return invalid("account content")
 		}
+	case KindPrekey:
+		if !IsDeviceID(e.Channel) || e.Recipient != "" || e.ReplyTo != "" || len(e.Content) > 256 {
+			return invalid("prekey fields")
+		}
+		var p Prekey
+		if err := json.Unmarshal([]byte(e.Content), &p); err != nil || p.V != 1 || p.Expires <= e.CreatedAt || p.Expires > e.CreatedAt+MaxPrekeyLife {
+			return invalid("prekey content")
+		}
+		if x, err := protocol.FromB64(p.X25519); err != nil || len(x) != 32 {
+			return invalid("prekey x25519 key")
+		}
 	case KindListing:
 		if !isCategory(e.Channel) || e.Recipient != "" || e.ReplyTo != "" || len(e.Content) > MaxListingSize {
 			return invalid("listing fields")
@@ -392,8 +426,29 @@ func Validate(e Event, now time.Time) error {
 			V          int    `json:"v"`
 			Nonce      string `json:"nonce"`
 			Ciphertext string `json:"ciphertext"`
+			Eph        string `json:"eph"`
+			Keys       []struct {
+				Device string `json:"d"`
+				Prekey string `json:"p"`
+				Nonce  string `json:"n"`
+				Wrap   string `json:"w"`
+			} `json:"keys"`
 		}
-		if err := json.Unmarshal([]byte(e.Content), &env); err != nil || env.V != 1 || env.Nonce == "" || env.Ciphertext == "" {
+		if err := json.Unmarshal([]byte(e.Content), &env); err != nil || env.Nonce == "" || env.Ciphertext == "" {
+			return invalid("dm envelope")
+		}
+		switch env.V {
+		case 1:
+		case 2: // forward secret: the message key is wrapped for each device's prekey
+			if x, err := protocol.FromB64(env.Eph); err != nil || len(x) != 32 || len(env.Keys) == 0 || len(env.Keys) > 2*MaxDMKeys {
+				return invalid("dm envelope")
+			}
+			for _, k := range env.Keys {
+				if p, err := protocol.FromB64(k.Prekey); err != nil || len(p) != 32 || !IsDeviceID(k.Device) || k.Nonce == "" || k.Wrap == "" {
+					return invalid("dm envelope key")
+				}
+			}
+		default:
 			return invalid("dm envelope")
 		}
 	case KindDelete:

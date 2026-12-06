@@ -394,6 +394,33 @@ func TestIndependentRelayFederatesAndServesSocialAPI(t *testing.T) {
 		t.Fatalf("freed username: %d", st)
 	}
 
+	// Prekeys: the newest live one per device; expired and deleted ones are left out.
+	pk := func(device string, at, exp int64) cp.Event {
+		x := make([]byte, 32)
+		_, _ = rand.Read(x)
+		return cp.Sign(bob, cp.Event{Kind: cp.KindPrekey, Channel: device, CreatedAt: at,
+			Content: fmt.Sprintf(`{"v":1,"x25519":"%s","expires":%d}`, protocol.B64(x), exp)})
+	}
+	oldPhone, phone := pk("00000000000000aa", now-100, now+86400), pk("00000000000000aa", now-50, now+86400)
+	laptop, stalePK := pk("00000000000000bb", now-10, now+86400), pk("00000000000000cc", now-3*86400, now-86400)
+	for _, e := range []cp.Event{oldPhone, phone, laptop, stalePK} {
+		if st := c.publish(e, testPowBits); st != 201 {
+			t.Fatalf("prekey: %d", st)
+		}
+	}
+	if got := ids(c.get("/v1/relay/prekeys/" + bobPub)["data"]); len(got) != 2 || got[0] != laptop.ID || got[1] != phone.ID {
+		t.Fatalf("prekeys %v", got)
+	}
+	if st := c.publish(cp.Sign(bob, cp.Event{Kind: cp.KindDelete, CreatedAt: now + 5, Content: laptop.ID}), testPowBits); st != 201 {
+		t.Fatalf("remove device: %d", st)
+	}
+	if got := ids(c.get("/v1/relay/prekeys/" + bobPub)["data"]); len(got) != 1 || got[0] != phone.ID {
+		t.Fatalf("prekeys after removing a device %v", got)
+	}
+	if code, _ := c.do("GET", "/v1/relay/prekeys/nope", nil, nil); code != 400 {
+		t.Fatalf("bad prekeys lookup: %d", code)
+	}
+
 	// Images: signed, proof of work over the hash, body must match the hash.
 	img := []byte("\xff\xd8\xff an image uploaded to an independent relay")
 	hash := community.BlobHash(img)

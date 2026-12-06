@@ -2,6 +2,7 @@ package community
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/collective-ai/collective/backend/internal/httpx"
@@ -59,4 +60,25 @@ func (s *Service) Accounts(ctx context.Context, handle, pubkey string) ([]cp.Eve
 	}
 	return s.query(ctx, `SELECT `+eventCols+` FROM community_events WHERE kind='account' AND pubkey=$1 AND NOT deleted
 		ORDER BY created_at DESC LIMIT 1`, pubkey)
+}
+
+// Prekeys returns the newest live prekey of each of a key's devices (at
+// most cp.MaxDMKeys, most recently published first). Expired ones are left
+// out; a device removed by its owner is gone through a delete event.
+func (s *Service) Prekeys(ctx context.Context, pubkey string) ([]cp.Event, error) {
+	evs, err := s.query(ctx, `SELECT `+eventCols+` FROM (
+		SELECT DISTINCT ON (channel) * FROM community_events WHERE kind='prekey' AND pubkey=$1 AND NOT deleted
+		ORDER BY channel, created_at DESC) p ORDER BY created_at DESC LIMIT 64`, pubkey)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now().Unix()
+	out := make([]cp.Event, 0, len(evs))
+	for _, e := range evs {
+		var p cp.Prekey
+		if json.Unmarshal([]byte(e.Content), &p) == nil && p.Expires > now && len(out) < cp.MaxDMKeys {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }

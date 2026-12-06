@@ -184,6 +184,52 @@ A direct message is encrypted on the sender's phone:
 
 Both people can decrypt the message. Relays store only ciphertext.
 
+### Forward-secret direct messages (v2) and devices
+
+Chat messages from the web app are sent forward secret when the recipient
+has a device that publishes message keys (`apps/mobile/src/core/forwardSecrecy.ts`):
+
+- **Prekeys.** Each device (one browser, for now) makes a new X25519
+  prekey every day and publishes it as a signed `prekey` event: channel = a
+  random 16-hex device id, content `{v:1, x25519, expires}`, valid for two
+  days. It deletes the private half 7 days after it expires. Relays serve
+  the newest live prekey of each device at `GET /v1/relay/prekeys/{pubkey}`
+  (at most 16 devices).
+- **Sending.** A random message key encrypts the body (XChaCha20-Poly1305,
+  authenticated data: sender, recipient, time). A fresh ephemeral X25519
+  key per message wraps the message key for each of the recipient's live
+  prekeys and each of the sender's own (HKDF-SHA256 over the shared secret,
+  bound to both people, the prekey and the ephemeral key). The DM content
+  is `{v:2, eph, nonce, ciphertext, keys:[{d, p, n, w}]}`.
+- **What it gives.** Once a device has deleted a prekey, nobody can open the
+  messages encrypted to it from the relays, even with the account's
+  long-term keys (password, recovery code or key backup). Each device keeps
+  the messages it has opened, so its own history stays readable.
+- **What it doesn't.** Someone holding an unlocked device reads what it has
+  stored and its last week of prekeys. A device added later can't read
+  earlier messages (it shows them as locked). If the recipient has no live
+  prekey, the message is sent the v1 way (end-to-end encrypted, not forward
+  secret); each message is labelled. Discover likes and group keys stay v1
+  so that every device of a person can rebuild them. A relay that hides a
+  person's prekeys forces the v1 fallback; the label shows it.
+- **Devices.** Settings → Devices lists the account's devices. Removing one
+  publishes a delete of its prekey, so new messages stop going to it; what
+  it already has stays on it.
+
+### Logging in with a QR code
+
+A new browser chooses *Log in with a QR code* (`core/deviceLink.ts`). It
+makes a one-time key pair and shows a QR code of
+`/community/link#<pubkey>.<x25519>` (the fragment never reaches a server)
+with a short code. A logged-in phone scans it with its camera, which opens
+the link there; after the person checks the codes match and confirms, the
+phone sends the account's keys as a v2 DM to the one-time key only. The new
+browser polls that one-time inbox, checks the keys belong to the account
+that sent them, asks "Log in as @name?", then deletes the message from the
+relays. A link expires after 10 minutes. The QR encoder is our own
+(`core/qr.ts`, byte mode, levels L/M, versions 1 to 10), checked module for
+module against reportlab's encoder.
+
 ### Photos
 
 Photos are stored as **blobs**, filed under the SHA-256 of their bytes.
@@ -294,7 +340,8 @@ reset them:
 | Channel posts, timeline posts, stories | Everything (they are public) | Change them |
 | Follows, likes, reposts | Everything (they are public) | Change them |
 | Discover cards | Everything (they are public) | Change them |
-| Direct messages, Discover likes, group invites | Who messaged whom, when, and the size | Read or change them, or tell a like from a message |
+| Direct messages, Discover likes, group invites | Who messaged whom, when, and the size (and, for v2, how many devices) | Read or change them, or tell a like from a message |
+| Device prekeys | How many devices an account has and when each was last active | Use them to read messages |
 | Group messages | The group id, who posts to it, when, and the size | Read or change them |
 | Photos | Channel photos; for DM photos, only the ciphertext and its size | See DM photos or swap any photo |
 | Key backup | That one exists, and its size | Open it without the passphrase |
@@ -302,11 +349,14 @@ reset them:
 
 ## Limitations
 
-- **No forward secrecy.** Keys are long-lived. Anyone who later gets a
-  phone's keys can read that phone's past DMs.
-- **One phone at a time.** Keys can be moved to a new phone with the
-  backup, but two phones can't use the same identity at once in a managed
-  way. Without a backup, a lost phone means lost DMs.
+- **Forward secrecy only for web chats so far.** v2 messages and prekeys are
+  in the web app; the phone app still sends and reads v1 messages, which
+  have no forward secrecy (anyone who later gets the keys can read them).
+  A phone app sharing an identity with a browser can't open v2 messages
+  sent to that identity.
+- **Devices.** Browsers can be added with a QR code. The phone app keeps
+  its own identity per coordinator account and can't be linked this way
+  yet; it moves keys with the backup file.
 - **Names aren't unique.** Check the key fingerprint, shown next to every
   name.
 - **Photos only.** Other files, video, and voice or video calls aren't

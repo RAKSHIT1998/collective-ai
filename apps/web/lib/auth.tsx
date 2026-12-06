@@ -6,15 +6,18 @@
 // can reset a password: the recovery code is the only way back.
 import { useEffect, useRef, useState } from 'react';
 import type { CommunityIdentity } from '@core/community';
-import { newIdentity } from '@core/community';
+import { fingerprint, newIdentity } from '@core/community';
 import {
   claimAccount, handleProblem, isHandleFree, logIn, normaliseHandle, passwordProblem, recoverAccount,
 } from '@core/account';
-import { accountRelays, importBackup, makeClient, random, saveHandle, saveIdentity } from './community';
+import { accountRelays, importBackup, makeClient, random, relayUrls, saveHandle, saveIdentity } from './community';
 import { errText } from './communityUi';
 import { InterestPicker } from './communityViews';
+import { QrCode } from './qrCode';
+import { LINK_TTL, linkCleanup, linkCode, linkUrl, newLinkKey, receiveLink } from '@core/deviceLink';
+import { RelayPool } from '@core/relays';
 
-type Mode = 'login' | 'signup' | 'forgot' | 'key';
+type Mode = 'login' | 'signup' | 'forgot' | 'key' | 'qr';
 
 export function Wordmark({ size = 34 }: { size?: number }) {
   return <div className="ig-word" style={{ fontSize: size }}>Collective</div>;
@@ -105,7 +108,8 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
         <Pw value={pw} onChange={setPw} placeholder="Password" auto="current-password" />
         <button className="ig-btn" type="submit" disabled={!h || !pw || !!busy}>{busy ?? 'Log in'}</button>
         <div className="ig-or"><span>OR</span></div>
-        <button type="button" className="ig-link" onClick={() => setMode('key')}>Log in with a key backup file</button>
+        <button type="button" className="ig-link" onClick={() => setMode('qr')}>Log in with a QR code</button>
+        <button type="button" className="ig-link small" onClick={() => setMode('key')}>Log in with a key backup file</button>
         <button type="button" className="ig-link small" onClick={() => setMode('forgot')}>Forgot password?</button>
       </form>
     );
@@ -164,6 +168,8 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
         <button type="button" className="ig-link small" onClick={() => setMode('login')}>Back to log in</button>
       </form>
     );
+  } else if (mode === 'qr') {
+    body = <QrLogin onDone={finish} onBack={() => setMode('login')} />;
   } else {
     body = (
       <form onSubmit={(e) => { e.preventDefault(); void run('Decrypting…', async () => finish(await importBackup(file, pw), null)); }}>
@@ -189,6 +195,62 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
             : <>Don’t have an account? <button className="ig-link inline" onClick={() => { setMode('signup'); setStep(1); }}>Sign up</button></>}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Log in by scanning: this browser shows a one-time key as a QR code, a
+ * logged-in phone scans it and sends the account, encrypted to that key.
+ */
+function QrLogin({ onDone, onBack }: { onDone: (id: CommunityIdentity, handle: string | null) => void; onBack: () => void }) {
+  const [key, setKey] = useState(() => newLinkKey(random));
+  const [started, setStarted] = useState(() => Date.now());
+  const [got, setGot] = useState<ReturnType<typeof receiveLink>>(null);
+  const [expired, setExpired] = useState(false);
+  const pool = useRef(new RelayPool(() => relayUrls().map((url) => ({ url })))).current;
+  const url = typeof window === 'undefined' ? '' : linkUrl(`${window.location.origin}/community/link`, key);
+  useEffect(() => {
+    if (got) return;
+    let live = true;
+    const tick = async () => {
+      if (Date.now() - started > LINK_TTL * 1000) { setExpired(true); return; }
+      try {
+        const r = receiveLink(key, await pool.inbox(key), Math.floor(Date.now() / 1000));
+        if (r && live) { setGot(r); return; }
+      } catch { /* relays unreachable: keep trying */ }
+      if (live) t = setTimeout(tick, 2500);
+    };
+    let t = setTimeout(tick, 1500);
+    return () => { live = false; clearTimeout(t); };
+  }, [key, got, pool, started]);
+  if (got) {
+    return (
+      <div>
+        <h2 className="ig-h">Log in as {got.handle ? `@${got.handle}` : 'this account'}?</h2>
+        <p className="ig-sub">Key fingerprint <span className="mono">{fingerprint(got.identity.pubkey)}</span>. Only continue if this is your account.</p>
+        <button className="ig-btn" onClick={async () => {
+          const p = new RelayPool(() => relayUrls().map((u) => ({ url: u })));
+          await p.publish(linkCleanup(got.identity, got.message, Math.floor(Date.now() / 1000))).catch(() => {});
+          onDone(got.identity, got.handle);
+        }}>Log in</button>
+        <button type="button" className="ig-link small" onClick={() => { setGot(null); setKey(newLinkKey(random)); setStarted(Date.now()); }}>Not me</button>
+      </div>
+    );
+  }
+  return (
+    <div style={{ textAlign: 'center' }}>
+      <p className="ig-sub">On a phone where you’re logged in, scan this with the camera and confirm. Your password isn’t needed.</p>
+      {expired ? (
+        <button className="ig-btn" onClick={() => { setKey(newLinkKey(random)); setStarted(Date.now()); setExpired(false); }}>Make a new code</button>
+      ) : (
+        <>
+          <div className="ig-qr-wrap"><QrCode text={url} label="QR code to log in from your phone" /></div>
+          <p className="ig-fine">Check the phone shows <b className="mono">{linkCode({ pubkey: key.pubkey, x25519: key.x25519Pub })}</b></p>
+          <p className="ig-fine">Waiting for your phone… <a className="ig-link inline" href={url} target="_blank" rel="noreferrer">or open the link on a logged-in device</a></p>
+        </>
+      )}
+      <button type="button" className="ig-link small" onClick={onBack}>Back to log in</button>
     </div>
   );
 }

@@ -2,6 +2,7 @@ package community
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/collective-ai/collective/backend/internal/httpx"
 	cp "github.com/collective-ai/collective/network/community"
+	"github.com/collective-ai/collective/network/protocol"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -65,6 +67,7 @@ func (a *RelayAPI) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/relay/market", read(a.market))
 	mux.HandleFunc("GET /v1/relay/accounts", read(a.accounts))
 	mux.HandleFunc("GET /v1/relay/accounts/{handle}", read(a.accounts))
+	mux.HandleFunc("GET /v1/relay/prekeys/{pubkey}", read(a.prekeys))
 	mux.HandleFunc("GET /v1/relay/tags", read(a.tags))
 	mux.HandleFunc("GET /v1/relay/tags/{tag}", read(a.tagged))
 	mux.HandleFunc("GET /v1/relay/follows/{pubkey}", read(a.follows))
@@ -129,7 +132,7 @@ func (a *RelayAPI) info(w http.ResponseWriter, r *http.Request) error {
 		"pow_bits": a.PowBits, "upload_pow_bits": a.PowBits,
 		"max_blob_bytes": MaxBlobBytes, "blob_quota_bytes": UserBlobQuota,
 		"follows_network_moderation": a.Svc.netPub() != nil,
-		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing, cp.KindAccount},
+		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing, cp.KindAccount, cp.KindPrekey},
 		"market_categories":          cp.MarketCategories,
 		"peers":                      peers,
 	})
@@ -286,6 +289,16 @@ func (a *RelayAPI) accounts(w http.ResponseWriter, r *http.Request) error {
 		return httpx.Invalid("pubkey", "give a username or a pubkey")
 	}
 	evs, err := a.Svc.Accounts(r.Context(), handle, pubkey)
+	return data(w, evs, err)
+}
+
+// prekeys serves the live device keys a sender encrypts a DM to.
+func (a *RelayAPI) prekeys(w http.ResponseWriter, r *http.Request) error {
+	pk := r.PathValue("pubkey")
+	if b, err := protocol.FromB64(pk); err != nil || len(b) != ed25519.PublicKeySize {
+		return httpx.Invalid("pubkey", "not a public key")
+	}
+	evs, err := a.Svc.Prekeys(r.Context(), pk)
 	return data(w, evs, err)
 }
 

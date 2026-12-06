@@ -7,6 +7,7 @@
 import { CommunityIdentity, makeBackup, newIdentity, openBackup } from '@core/community';
 import { RelayPool } from '@core/relays';
 import { SocialClient } from '@core/socialClient';
+import { DeviceStore, kvDeviceStore } from '@core/forwardSecrecy';
 import { COORDINATOR } from './api';
 
 const ID_KEY = 'collective.web.community.identity.v1';
@@ -30,7 +31,22 @@ export function saveIdentity(id: CommunityIdentity) {
   localStorage.setItem(ID_KEY, JSON.stringify(id));
 }
 
+/**
+ * This browser's message keys and the messages it has opened, kept in
+ * local storage next to the identity. Forgotten on log out, after which
+ * forward-secret messages sent to this browser can't be opened again.
+ */
+export function deviceStore(id: CommunityIdentity): DeviceStore {
+  return kvDeviceStore({
+    get: (k) => localStorage.getItem(k),
+    set: (k, v) => localStorage.setItem(k, v),
+    del: (k) => localStorage.removeItem(k),
+  }, id.pubkey);
+}
+
 export function forgetIdentity() {
+  const id = loadIdentity();
+  if (id) deviceStore(id).clear();
   localStorage.removeItem(ID_KEY);
   localStorage.removeItem(HANDLE_KEY);
 }
@@ -85,5 +101,5 @@ export const accountRelays = () => new RelayPool(() => relayUrls().map((url) => 
 
 export function makeClient(id: CommunityIdentity): SocialClient {
   const pool = new RelayPool(() => relayUrls().map((url) => ({ url })));
-  return new SocialClient(pool, () => id, random);
+  return new SocialClient(pool, () => id, random, deviceStore(id));
 }

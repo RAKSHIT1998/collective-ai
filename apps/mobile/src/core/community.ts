@@ -22,7 +22,7 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha';
 import { b64urlEncode } from './mobileWorker';
 import { b64urlDecode } from './verify';
 
-export type EventKind = 'profile' | 'post' | 'dm' | 'delete' | 'follow' | 'reaction' | 'repost' | 'story' | 'gmsg' | 'listing' | 'account';
+export type EventKind = 'profile' | 'post' | 'dm' | 'delete' | 'follow' | 'reaction' | 'repost' | 'story' | 'gmsg' | 'listing' | 'account' | 'prekey';
 
 export interface CommunityEvent {
   id: string;
@@ -207,6 +207,8 @@ export interface DmPayload {
   /** A Discover like: only the two people can read it, and a match is when both have sent one. */
   like?: boolean;
   invite?: GroupInvite;
+  /** Device linking: the account's keys, sent to a new device's one-time key (see deviceLink.ts). */
+  link?: { seed: string; x25519Priv: string; handle?: string };
 }
 
 const isDmImage = (x: any): x is DmImage =>
@@ -221,13 +223,43 @@ export function encryptDm(id: CommunityIdentity, recipient: { pubkey: string; x2
   return sealDm(id, recipient, images.length ? { text: t, images } : { text: t, images: [] }, nowSec, random);
 }
 
-/** Encrypts any DM payload (text, images, a Discover like, a group invite). */
-export function sealDm(id: CommunityIdentity, recipient: { pubkey: string; x25519: string }, payload: DmPayload, nowSec: number, random: RandomBytes): CommunityEvent {
-  if (recipient.pubkey === id.pubkey) throw new Error("You can't message yourself.");
+/** The JSON object a DM payload is encrypted as (v1 and v2 DMs). */
+export function dmBody(payload: DmPayload): Record<string, unknown> {
   const body: Record<string, unknown> = { text: payload.text };
   if (payload.images.length) body.images = payload.images;
   if (payload.like) body.like = true;
   if (payload.invite) body.invite = payload.invite;
+  if (payload.link) body.link = payload.link;
+  return body;
+}
+
+/** Checks a decrypted DM body; null when it isn't one. */
+export function parseDmBody(pt: Uint8Array): DmPayload | null {
+  try {
+    const msg = JSON.parse(new TextDecoder().decode(pt)) as { text?: string; images?: unknown; like?: unknown; invite?: any; link?: any };
+    if (typeof msg.text !== 'string') return null;
+    const images = Array.isArray(msg.images) ? msg.images.filter(isDmImage).slice(0, MAX_IMAGES) : [];
+    const out: DmPayload = { text: msg.text, images };
+    if (msg.like === true) out.like = true;
+    const inv = msg.invite;
+    if (inv && typeof inv.group === 'string' && /^g[0-9a-f]{30}$/.test(inv.group) && typeof inv.key === 'string' && typeof inv.name === 'string'
+      && Number.isInteger(inv.epoch) && Array.isArray(inv.members) && inv.members.every((m: unknown) => typeof m === 'string')) {
+      out.invite = { group: inv.group, name: inv.name.slice(0, 60), key: inv.key, epoch: inv.epoch, members: inv.members.slice(0, 256) };
+    }
+    const l = msg.link;
+    if (l && typeof l.seed === 'string' && typeof l.x25519Priv === 'string' && (l.handle === undefined || typeof l.handle === 'string')) {
+      out.link = { seed: l.seed, x25519Priv: l.x25519Priv, ...(l.handle ? { handle: l.handle.slice(0, 24) } : {}) };
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Encrypts any DM payload (text, images, a Discover like, a group invite). */
+export function sealDm(id: CommunityIdentity, recipient: { pubkey: string; x25519: string }, payload: DmPayload, nowSec: number, random: RandomBytes): CommunityEvent {
+  if (recipient.pubkey === id.pubkey) throw new Error("You can't message yourself.");
+  const body = dmBody(payload);
   const nonce = random(24);
   const key = dmKey(id.x25519Priv, recipient.x25519, id.pubkey, recipient.pubkey);
   const ct = xchacha20poly1305(key, nonce, dmAad(id.pubkey, recipient.pubkey, nowSec)).encrypt(utf8ToBytes(JSON.stringify(body)));
@@ -253,18 +285,7 @@ export function decryptDmPayload(id: CommunityIdentity, e: CommunityEvent, peerX
     const env = JSON.parse(e.content) as { v: number; nonce: string; ciphertext: string };
     if (env.v !== 1) return null;
     const key = dmKey(id.x25519Priv, peerX25519, e.pubkey, e.recipient);
-    const pt = xchacha20poly1305(key, b64urlDecode(env.nonce), dmAad(e.pubkey, e.recipient, e.created_at)).decrypt(b64urlDecode(env.ciphertext));
-    const msg = JSON.parse(new TextDecoder().decode(pt)) as { text?: string; images?: unknown; like?: unknown; invite?: any };
-    if (typeof msg.text !== 'string') return null;
-    const images = Array.isArray(msg.images) ? msg.images.filter(isDmImage).slice(0, MAX_IMAGES) : [];
-    const out: DmPayload = { text: msg.text, images };
-    if (msg.like === true) out.like = true;
-    const inv = msg.invite;
-    if (inv && typeof inv.group === 'string' && /^g[0-9a-f]{30}$/.test(inv.group) && typeof inv.key === 'string' && typeof inv.name === 'string'
-      && Number.isInteger(inv.epoch) && Array.isArray(inv.members) && inv.members.every((m: unknown) => typeof m === 'string')) {
-      out.invite = { group: inv.group, name: inv.name.slice(0, 60), key: inv.key, epoch: inv.epoch, members: inv.members.slice(0, 256) };
-    }
-    return out;
+    return parseDmBody(xchacha20poly1305(key, b64urlDecode(env.nonce), dmAad(e.pubkey, e.recipient, e.created_at)).decrypt(b64urlDecode(env.ciphertext)));
   } catch {
     return null;
   }

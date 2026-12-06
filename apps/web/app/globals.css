@@ -437,3 +437,8 @@ html[data-theme="light"] .ig .fx-item .ph { background: #f4f4f4; }
 .ig-theme { display: inline-flex; gap: 4px; background: var(--ig-soft); border-radius: 10px; padding: 3px; }
 .ig-theme button { background: none; border: 0; border-radius: 8px; padding: 7px 14px; color: var(--fx-muted); font: 600 13px inherit; font-family: inherit; cursor: pointer; }
 .ig-theme button.on { background: var(--ig-bg); color: var(--fx-text); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+
+/* QR login and forward-secret messages */
+.ig-qr-wrap { display: inline-block; padding: 10px; background: #fff; border-radius: 12px; border: 1px solid var(--fx-line); margin: 8px 0; }
+.ig-qr { display: block; }
+.fx-bubble.locked { opacity: .7; font-size: 13px; }

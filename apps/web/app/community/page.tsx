@@ -8,7 +8,7 @@ import type { CommunityIdentity, Discover } from '@core/community';
 import { fingerprint, parsePost } from '@core/community';
 import { accountOf, changePassword, claimAccount, handleProblem, newRecovery, normaliseHandle, passwordProblem } from '@core/account';
 import type { RelayInfo } from '@core/relays';
-import type { Author, Conversation, DiscoverCard, FeedItem, Group, GroupChatMessage, SocialClient, Stats, StoryGroup } from '@core/socialClient';
+import type { Author, Conversation, Device, DiscoverCard, FeedItem, Group, GroupChatMessage, SocialClient, Stats, StoryGroup } from '@core/socialClient';
 import { SocialClient as SC } from '@core/socialClient';
 import {
   exportBackup, forgetIdentity, loadHandle, loadIdentity, loadRelays, makeClient, normaliseRelay, random, relayUrls, saveHandle, saveRelays,
@@ -494,10 +494,10 @@ function Messages({ social, openPeer, toast }: { social: SocialClient; openPeer:
         </div>
         <div className="fx-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', minHeight: 300 }}>
           {(conv?.messages ?? []).map((m) => (
-            <div key={m.id} className={`fx-bubble ${m.mine ? 'me' : 'them'}`}>
-              {m.text}
+            <div key={m.id} className={`fx-bubble ${m.mine ? 'me' : 'them'}${m.locked ? ' locked' : ''}`}>
+              {m.locked ? <i>🔒 Can’t be opened on this device: it was sent before this device was added, or the key has since been deleted.</i> : m.text}
               {m.images.length ? <div className="fx-imgs one">{m.images.map((im) => <Img key={im.blob} load={() => social.encryptedImage(im)} alt="Encrypted photo" />)}</div> : null}
-              <div style={{ fontSize: 10.5, opacity: .65, marginTop: 2 }}>{ago(m.at)}</div>
+              <div style={{ fontSize: 10.5, opacity: .65, marginTop: 2 }}>{ago(m.at)}{m.fs ? <span title="Forward secret"> · ⏳ forward secret</span> : <span title="End-to-end encrypted, not forward secret (the other side’s app has no message keys yet)"> · 🔒</span>}</div>
             </div>
           ))}
           {!conv ? <div style={{ color: 'var(--fx-faint)', margin: 'auto' }}>Say hello. Only the two of you can read this.</div> : null}
@@ -515,7 +515,7 @@ function Messages({ social, openPeer, toast }: { social: SocialClient; openPeer:
               <Avatar a={c.peer} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <b>{nameOf(c.peer)}</b> <span style={{ color: 'var(--fx-faint)', fontSize: 12 }}>· {ago(c.lastAt)}</span>
-                <div style={{ color: 'var(--fx-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.messages[c.messages.length - 1].text || '🖼 Photo'}</div>
+                <div style={{ color: 'var(--fx-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.messages[c.messages.length - 1].locked ? '🔒 Message this device can’t open' : c.messages[c.messages.length - 1].text || '🖼 Photo'}</div>
               </div>
             </button>
           ))}
@@ -651,6 +651,32 @@ function AccountSettings({ social, id, handle, setHandle, toast }: {
   );
 }
 
+function Devices({ social, toast }: { social: SocialClient; toast: (s: string) => void }) {
+  const [devs, setDevs] = useState<Device[] | null>(null);
+  const load = useCallback(() => { social.devices().then(setDevs, (e) => { toast(errText(e)); setDevs([]); }); }, [social, toast]);
+  useEffect(load, [load]);
+  return (
+    <div className="ig-set">
+      <h3>Devices</h3>
+      <p>Each device keeps its own message keys and deletes them after about a week. Messages sent to them are forward secret: once the keys are gone, nobody can open those messages from the relays, even with your password, recovery code or key backup. What a device has already opened stays on it.</p>
+      {devs === null ? <p>Checking…</p> : devs.map((d) => (
+        <div key={d.device} className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--fx-line)', flexWrap: 'nowrap' }}>
+          <span className="fx-dot" />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 600 }}>{d.thisDevice ? 'This browser' : `Device ${d.device.slice(0, 4).toUpperCase()}`}</div>
+            <div style={{ color: 'var(--fx-faint)', fontSize: 12 }}>{ago(d.since) === 'now' ? 'message key made just now' : `message key made ${ago(d.since)} ago`}</div>
+          </div>
+          {d.thisDevice ? null : <button className="fx-btn small ghost" onClick={async () => {
+            if (!confirm('Stop sending new messages to this device? It keeps what it already has; log out there too if you can.')) return;
+            try { await social.removeDevice(d); toast('Device removed'); load(); } catch (e) { toast(errText(e)); }
+          }}>Remove</button>}
+        </div>
+      ))}
+      <p style={{ marginTop: 12 }}>To add a device, choose <b>Log in with a QR code</b> on it and scan the code with this phone’s camera.</p>
+    </div>
+  );
+}
+
 function Settings({ social, id, handle, setHandle, onLogout, toast }: {
   social: SocialClient; id: CommunityIdentity; handle: string | null; setHandle: (h: string) => void; onLogout: () => void; toast: (s: string) => void;
 }) {
@@ -663,6 +689,7 @@ function Settings({ social, id, handle, setHandle, onLogout, toast }: {
     <div>
       <h2 style={{ fontSize: 20, margin: '4px 0 18px' }}>Settings</h2>
       <AccountSettings social={social} id={id} handle={handle} setHandle={setHandle} toast={toast} />
+      <Devices social={social} toast={toast} />
       <div className="ig-set">
         <h3>Appearance</h3>
         <p>White or black, or follow your device.</p>
@@ -749,6 +776,9 @@ export default function CommunityPage() {
   const theme = useTheme();
   useEffect(() => { setId(loadIdentity()); setHandleState(loadHandle()); }, []);
   const social = useMemo(() => (id ? makeClient(id) : null), [id]);
+  // Publish this device's message key (and rotate it daily) so people can send it forward-secret messages.
+  useEffect(() => { if (social) void social.ensureDevice().catch(() => {}); }, [social]);
+  useInterval(() => { if (social) void social.ensureDevice().catch(() => {}); }, 60 * 60 * 1000);
   const toast = useCallback((s: string) => { setToastMsg(s); setTimeout(() => setToastMsg((m) => (m === s ? null : m)), 3500); }, []);
   const setHandle = useCallback((h: string) => { saveHandle(h); setHandleState(h); }, []);
   useEffect(() => {

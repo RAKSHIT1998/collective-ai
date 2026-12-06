@@ -11,6 +11,7 @@ import {
   dmPeer, encryptBlob, parsePost, parseProfile, postContent, postEvent, profileEvent, sealDm,
 } from './community';
 import { RelayPool } from './relays';
+import { DeviceState, DeviceStore, PrekeyTarget, isDmV2, liveTargets, newDevice, openDmV2, prekeyEvent, rotate, sealDmV2 } from './forwardSecrecy';
 import { Listing, MarketCategory, MarketItem, listingEvent, parseListing } from './market';
 import {
   GroupMessage, followEvent, groupMessageEvent, matches, newGroup, openGroupMessage, reactionEvent, rekeyGroup, repostEvent, storyEvent, storyLive,
@@ -36,7 +37,14 @@ export interface GroupChatMessage { id: string; from: Author; at: number; text: 
 
 export interface DiscoverCard { author: Author; card: Discover }
 
-export interface ChatMessage { id: string; at: number; text: string; images: DmImage[]; mine: boolean }
+/**
+ * fs: sent forward secret (v2). locked: a v2 message this device can't open
+ * (sent before it was added, or after it deleted the key), text is empty.
+ */
+export interface ChatMessage { id: string; at: number; text: string; images: DmImage[]; mine: boolean; fs: boolean; locked?: boolean }
+
+/** One of this account's devices, from its published prekey. */
+export interface Device { device: string; event: string; since: number; thisDevice: boolean }
 
 export interface Conversation { peer: Author; messages: ChatMessage[]; lastAt: number }
 
@@ -53,7 +61,50 @@ export class SocialClient {
   private passed = new Set<string>();
   blocked = new Set<string>();
 
-  constructor(readonly pool: RelayPool, private identity: () => CommunityIdentity, private random: RandomBytes) {}
+  private deviceState: DeviceState | null = null;
+  private devicePublished = false;
+
+  /** device: where this device keeps its message keys; without one, messages are sent the older (v1) way. */
+  constructor(readonly pool: RelayPool, private identity: () => CommunityIdentity, private random: RandomBytes, private device?: DeviceStore) {}
+
+  // -------------------------------------------------------------- this device's message keys
+
+  /** Loads this device's prekeys, makes the day's new one if due, and publishes it. */
+  async ensureDevice(): Promise<DeviceState | null> {
+    if (!this.device) return null;
+    const st = this.deviceState ?? this.device.load() ?? newDevice(this.random);
+    this.deviceState = st;
+    const k = rotate(st, nowSec(), this.random);
+    this.device.save(st);
+    if (k && !this.devicePublished) {
+      this.devicePublished = true;
+      try {
+        const ev = prekeyEvent(this.identity(), st.device, k);
+        await this.pool.publish(ev);
+        k.event = ev.id;
+        this.device.save(st);
+      } finally {
+        this.devicePublished = false;
+      }
+    }
+    return st;
+  }
+
+  private async prekeysOf(pubkey: string): Promise<PrekeyTarget[]> {
+    return liveTargets(await this.pool.events(`/v1/relay/prekeys/${q(pubkey)}`).catch(() => []), pubkey, nowSec());
+  }
+
+  /** This account's devices that can receive forward-secret messages. */
+  async devices(): Promise<Device[]> {
+    const st = await this.ensureDevice();
+    return (await this.prekeysOf(this.me)).map((t) => ({ device: t.device, event: t.event, since: t.created, thisDevice: t.device === st?.device }));
+  }
+
+  /** Stops new messages going to a lost device (what it already has stays on it). */
+  async removeDevice(d: Device): Promise<void> {
+    if (d.thisDevice) throw new Error('Log out on this device instead.');
+    await this.pool.publish(deleteEvent(this.identity(), d.event, nowSec()));
+  }
 
   get me(): string {
     return this.identity().pubkey;
@@ -342,18 +393,41 @@ export class SocialClient {
     for (const e of await this.pool.inbox(this.identity())) this.inboxEvents.set(e.id, e);
   }
 
-  /** Inbox DMs with their decrypted payloads. */
+  /** Inbox DMs with their decrypted payloads (p is null for a v2 message this device can't open). */
   private async payloads() {
     const id = this.identity();
     const evs = [...this.inboxEvents.values()];
     await this.loadProfiles(evs.map((e) => dmPeer(id, e)));
-    const out = [];
+    const st = await this.ensureDevice().catch(() => this.deviceState);
+    const out: { e: CommunityEvent; p: ReturnType<typeof decryptDmPayload>; peer: string; mine: boolean; fs: boolean }[] = [];
     for (const e of evs) {
-      const peer = this.profiles.get(dmPeer(id, e));
-      const p = peer ? decryptDmPayload(id, e, peer.x25519) : null;
-      if (p) out.push({ e, p, peer: dmPeer(id, e), mine: e.pubkey === id.pubkey });
+      const fs = isDmV2(e);
+      let p = null;
+      if (fs) {
+        p = this.device?.cached(e.id) ?? (st ? openDmV2(id, e, st) : null);
+        if (p && this.device && !this.device.cached(e.id)) this.device.cache(e.id, p);
+      } else {
+        const peer = this.profiles.get(dmPeer(id, e));
+        p = peer ? decryptDmPayload(id, e, peer.x25519) : null;
+      }
+      if (p || fs) out.push({ e, p, peer: dmPeer(id, e), mine: e.pubkey === id.pubkey, fs });
     }
     return out.sort((a, b) => a.e.created_at - b.e.created_at);
+  }
+
+  /** A chat message: forward secret when the person has a device with a live prekey and this device keeps keys. */
+  private async sendChat(peer: string, payload: Parameters<typeof sealDm>[2]): Promise<CommunityEvent> {
+    const st = await this.ensureDevice().catch(() => this.deviceState);
+    const theirs = st ? await this.prekeysOf(peer) : [];
+    if (!st || !theirs.length) return this.sendPayload(peer, payload);
+    const cur = st.keys.reduce((a, k) => (k.created > a.created ? k : a));
+    const mine = (await this.prekeysOf(this.me)).filter((t) => t.device !== st.device);
+    mine.unshift({ device: st.device, x25519: cur.pub, event: cur.event ?? '', created: cur.created });
+    const ev = sealDmV2(this.identity(), peer, theirs, mine, payload, nowSec(), this.random);
+    await this.pool.publish(ev);
+    this.device!.cache(ev.id, payload);
+    this.inboxEvents.set(ev.id, ev);
+    return ev;
   }
 
   private async sendPayload(peer: string, payload: Parameters<typeof sealDm>[2]): Promise<CommunityEvent> {
@@ -371,9 +445,10 @@ export class SocialClient {
   /** Encrypted conversations, most recent first (likes and group keys aren't messages). */
   async conversations(): Promise<Conversation[]> {
     const by = new Map<string, ChatMessage[]>();
-    for (const { e, p, peer, mine } of await this.payloads()) {
-      if (this.blocked.has(peer) || (!p.text && p.images.length === 0)) continue;
-      by.set(peer, [...(by.get(peer) ?? []), { id: e.id, at: e.created_at, text: p.text, images: p.images, mine }]);
+    for (const { e, p, peer, mine, fs } of await this.payloads()) {
+      if (this.blocked.has(peer) || (p && !p.text && p.images.length === 0) || p?.link) continue;
+      const m: ChatMessage = p ? { id: e.id, at: e.created_at, text: p.text, images: p.images, mine, fs } : { id: e.id, at: e.created_at, text: '', images: [], mine, fs, locked: true };
+      by.set(peer, [...(by.get(peer) ?? []), m]);
     }
     return [...by.entries()]
       .map(([peer, messages]) => ({ peer: this.author(peer), messages, lastAt: messages[messages.length - 1].at }))
@@ -388,7 +463,7 @@ export class SocialClient {
       const enc = encryptBlob(img, this.random);
       refs.push({ blob: await this.pool.upload(this.identity(), enc.ciphertext), key: enc.key, nonce: enc.nonce });
     }
-    return this.sendPayload(peer, { text: text.trim(), images: refs });
+    return this.sendChat(peer, { text: text.trim(), images: refs });
   }
 
   /** Finds people by name on the relays. */
@@ -417,7 +492,7 @@ export class SocialClient {
   async groups(): Promise<Group[]> {
     const gs = new Map<string, Group>();
     for (const { e, p } of await this.payloads()) {
-      const inv = p.invite;
+      const inv = p?.invite;
       if (!inv) continue;
       let g = gs.get(inv.group);
       if (!g) {
@@ -490,7 +565,7 @@ export class SocialClient {
 
   /** Opt-in cards, minus you, people you blocked, liked or passed on. */
   async discover(intent: Discover['intent'] | ''): Promise<DiscoverCard[]> {
-    const liked = new Set((await this.payloads()).filter((x) => x.mine && x.p.like).map((x) => x.peer));
+    const liked = new Set((await this.payloads()).filter((x) => x.mine && x.p?.like).map((x) => x.peer));
     const evs = await this.pool.events(`/v1/relay/discover${intent ? `?intent=${intent}` : ''}`);
     const seen = new Set<string>();
     const out: DiscoverCard[] = [];
@@ -522,8 +597,8 @@ export class SocialClient {
   /** People you liked who liked you back. */
   async matches(): Promise<Author[]> {
     const ps = await this.payloads();
-    const sent = ps.filter((x) => x.mine && x.p.like).map((x) => x.peer);
-    const got = ps.filter((x) => !x.mine && x.p.like).map((x) => x.peer);
+    const sent = ps.filter((x) => x.mine && x.p?.like).map((x) => x.peer);
+    const got = ps.filter((x) => !x.mine && x.p?.like).map((x) => x.peer);
     return matches(sent, got).filter((k) => !this.blocked.has(k)).map((k) => this.author(k));
   }
 }
