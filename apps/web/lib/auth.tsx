@@ -123,7 +123,8 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
         {h.length >= 3 && (handleProblem(h) || free === false) ? <div className="ig-hint bad">{handleProblem(h) ?? 'That username is taken.'}</div> : null}
         <Pw value={pw} onChange={setPw} placeholder="Password (10+ characters)" auto="new-password" />
         <Pw value={pw2} onChange={setPw2} placeholder="Confirm password" auto="new-password" />
-        {pw && passwordProblem(pw, h) ? <div className="ig-hint">{passwordProblem(pw, h)}</div> : null}
+        {pw && passwordProblem(pw, h) ? <div className="ig-hint bad" role="alert">{passwordProblem(pw, h)}</div>
+          : pw2 && pw !== pw2 ? <div className="ig-hint bad" role="alert">The passwords don’t match.</div> : null}
         <p className="ig-fine">Your keys are encrypted with your password in this browser, then stored on the relays. The password never leaves your device and can’t be reset, so you’ll get a recovery code next.</p>
         <button className="ig-btn" type="submit" disabled={!!signupProblem || free === false}>Next</button>
       </form>
@@ -161,7 +162,7 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
         <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Recovery code (XXXX-XXXX-…)" aria-label="Recovery code" autoComplete="off" spellCheck={false} className="mono" />
         <Pw value={pw} onChange={setPw} placeholder="New password" auto="new-password" />
         <Pw value={pw2} onChange={setPw2} placeholder="Confirm new password" auto="new-password" />
-        {pw && p ? <div className="ig-hint">{p}</div> : null}
+        {pw && p ? <div className="ig-hint bad" role="alert">{p}</div> : null}
         <button className="ig-btn" type="submit" disabled={!!p || !code || !!busy}>{busy ?? 'Reset password'}</button>
         <p className="ig-fine">Lost the code too? Then nobody can open the account: there is no company holding a copy of your keys. If you are still logged in on another device, make a new code in Settings there.</p>
         <button type="button" className="ig-link small" onClick={() => setMode('login')}>Back to log in</button>
