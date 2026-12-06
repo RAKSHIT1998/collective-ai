@@ -20,6 +20,8 @@ const (
 	Topic = "collective/community/v1"
 	// SyncProtocol lets a relay catch up on what it missed.
 	SyncProtocol = "/collective/community-sync/1.0.0"
+	// BlobProtocol fetches an image blob by hash from a peer relay.
+	BlobProtocol = "/collective/community-blob/1.0.0"
 	syncPageSize = 500
 	maxSyncBody  = 32 << 20
 )
@@ -71,6 +73,7 @@ func StartMesh(ctx context.Context, svc *Service, dir *directory.Directory, sync
 		return nil, err
 	}
 	h.SetStreamHandler(SyncProtocol, m.serveSync)
+	h.SetStreamHandler(BlobProtocol, m.serveBlob)
 	m.refreshPeers(ctx)
 	go m.receive(ctx, sub)
 	go func() {
@@ -288,4 +291,62 @@ func (m *Mesh) fetchPage(ctx context.Context, id peer.ID, req syncReq) (SyncPage
 	var page SyncPage
 	err = json.NewDecoder(io.LimitReader(s, maxSyncBody)).Decode(&page)
 	return page, err
+}
+
+type blobReq struct {
+	Hash string `json:"hash"`
+}
+
+// serveBlob answers a verified peer's request for a blob this relay stores.
+// It never fetches on the peer's behalf, so requests can't bounce around.
+func (m *Mesh) serveBlob(s network.Stream) {
+	defer s.Close()
+	if !m.isAllowed(s.Conn().RemotePeer()) {
+		_ = s.Reset()
+		return
+	}
+	_ = s.SetDeadline(time.Now().Add(20 * time.Second))
+	var req blobReq
+	if err := json.NewDecoder(io.LimitReader(s, 256)).Decode(&req); err != nil || !hashRe.MatchString(req.Hash) {
+		_ = s.Reset()
+		return
+	}
+	data, err := m.svc.localBlob(context.Background(), req.Hash)
+	if err != nil || data == nil {
+		_ = s.Reset()
+		return
+	}
+	_, _ = s.Write(data)
+}
+
+// FetchBlob asks each verified peer in turn for a blob and returns the
+// first answer whose SHA-256 matches.
+func (m *Mesh) FetchBlob(ctx context.Context, hash string) ([]byte, error) {
+	for _, p := range m.Peers() {
+		id, err := peer.Decode(p)
+		if err != nil {
+			continue
+		}
+		data, err := m.fetchBlobFrom(ctx, id, hash)
+		if err == nil && BlobHash(data) == hash {
+			return data, nil
+		}
+	}
+	return nil, ErrBlobMissing
+}
+
+func (m *Mesh) fetchBlobFrom(ctx context.Context, id peer.ID, hash string) ([]byte, error) {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	s, err := m.dir.Node.Host.NewStream(cctx, id, BlobProtocol)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	_ = s.SetDeadline(time.Now().Add(15 * time.Second))
+	if err := json.NewEncoder(s).Encode(blobReq{Hash: hash}); err != nil {
+		return nil, err
+	}
+	_ = s.CloseWrite()
+	return io.ReadAll(io.LimitReader(s, MaxBlobBytes+1))
 }

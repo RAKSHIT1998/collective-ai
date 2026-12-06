@@ -66,3 +66,45 @@ describe('community protocol', () => {
     expect(fingerprint(a.pubkey)).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
   });
 });
+
+describe('images and key backup', () => {
+  const { randomBytes } = require('crypto');
+  const rnd = (n: number) => new Uint8Array(randomBytes(n));
+  const c = require('../src/core/community');
+
+  test('post content round-trips text and image tokens', () => {
+    const h = 'ab'.repeat(32);
+    const content = c.postContent(' my cat ', [h]);
+    expect(content).toBe(`my cat\n{{image:${h}}}`);
+    expect(c.parsePost(content)).toEqual({ text: 'my cat', images: [h] });
+    expect(c.parsePost(c.postContent('', [h])).text).toBe('');
+    expect(() => c.postContent('x', Array(5).fill(h))).toThrow();
+  });
+
+  test('DM images: key travels inside the encrypted message, blob is ciphertext', () => {
+    const a = c.newIdentity(rnd), b = c.newIdentity(rnd), eve = c.newIdentity(rnd);
+    const photo = new TextEncoder().encode('JPEG bytes of a private photo');
+    const enc = c.encryptBlob(photo, rnd);
+    expect(Buffer.from(enc.ciphertext).includes(Buffer.from('private photo'))).toBe(false);
+    const img = { blob: c.blobHash(enc.ciphertext), key: enc.key, nonce: enc.nonce };
+    const ev = c.encryptDm(a, { pubkey: b.pubkey, x25519: b.x25519Pub }, '', 1765000000, rnd, [img]);
+    expect(ev.content.includes(enc.key)).toBe(false);
+    const got = c.decryptDmPayload(b, ev, a.x25519Pub);
+    expect(got.images).toEqual([img]);
+    expect(new TextDecoder().decode(c.decryptBlob(enc.ciphertext, got.images[0]))).toBe('JPEG bytes of a private photo');
+    expect(c.decryptDmPayload(eve, ev, a.x25519Pub)).toBeNull();
+    const tampered = enc.ciphertext.slice(); tampered[0] ^= 1;
+    expect(() => c.decryptBlob(tampered, img)).toThrow();
+    // Old text-only messages still decrypt.
+    expect(c.decryptDm(b, c.encryptDm(a, { pubkey: b.pubkey, x25519: b.x25519Pub }, 'hi', 1765000000, rnd), a.x25519Pub)).toBe('hi');
+  });
+
+  test('backup restores the same identity; wrong passphrase fails', async () => {
+    const id = c.newIdentity(rnd);
+    await expect(c.makeBackup(id, 'short', rnd)).rejects.toThrow();
+    const backup = await c.makeBackup(id, 'correct horse battery staple', rnd);
+    expect(backup.includes(id.seed)).toBe(false);
+    expect(await c.openBackup(backup, 'correct horse battery staple')).toEqual(id);
+    await expect(c.openBackup(backup, 'correct horse battery stapler')).rejects.toThrow('Wrong passphrase.');
+  });
+});

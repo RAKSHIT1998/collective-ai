@@ -5,10 +5,14 @@
 // Everything shown is verified here (see community.ts): events with a bad
 // id or signature are dropped, whatever relay served them.
 import { ApiClient } from './api';
+import { ApiError } from './api';
 import {
-  CommunityEvent, CommunityIdentity, Profile, RandomBytes, bindProof, decryptDm, deleteEvent, dmPeer, encryptDm,
-  newIdentity, parseProfile, postEvent, profileEvent, verifyEvent,
+  CommunityEvent, CommunityIdentity, DmImage, MAX_IMAGES, Profile, RandomBytes, bindProof, blobHash, decryptBlob, decryptDmPayload,
+  deleteEvent, dmPeer, encryptBlob, encryptDm, makeBackup, newIdentity, openBackup, parseProfile, postContent, postEvent,
+  profileEvent, verifyEvent,
 } from './community';
+import { b64urlEncode } from './mobileWorker';
+import { b64urlDecode } from './verify';
 
 export interface IdentityStore {
   load(): Promise<CommunityIdentity | null>;
@@ -23,7 +27,7 @@ export interface Post {
   mine: boolean;
 }
 
-export interface DirectMessage { id: string; from: string; to: string; at: number; text: string | null; mine: boolean }
+export interface DirectMessage { id: string; from: string; to: string; at: number; text: string | null; images: DmImage[]; mine: boolean }
 
 export interface Conversation { peer: Person; messages: DirectMessage[]; lastAt: number }
 
@@ -36,6 +40,7 @@ export class CommunityClient {
   // Arrival order on this phone, to order messages sent within the same second.
   private arrival = new Map<string, number>();
   private dmCursor = 0;
+  private blobs = new Map<string, Promise<Uint8Array>>();
   blocked = new Set<string>();
 
   constructor(private api: ApiClient, private store: IdentityStore, private random: RandomBytes) {}
@@ -114,8 +119,12 @@ export class CommunityClient {
     return evs.map((e) => ({ event: e, author: this.person(e.pubkey), mine: e.pubkey === this.identity?.pubkey }));
   }
 
-  async post(channel: string, text: string, replyTo?: string): Promise<CommunityEvent> {
-    const ev = postEvent(this.need(), channel, text, nowSec(), replyTo);
+  /** Posts text and up to MAX_IMAGES photos (JPEG bytes, already resized). */
+  async post(channel: string, text: string, replyTo?: string, images: Uint8Array[] = []): Promise<CommunityEvent> {
+    if (images.length > MAX_IMAGES) throw new Error(`Up to ${MAX_IMAGES} photos per post.`);
+    const hashes: string[] = [];
+    for (const img of images) hashes.push(await this.upload(img));
+    const ev = postEvent(this.need(), channel, postContent(text, hashes), nowSec(), replyTo);
     await this.api.submitCommunityEvent(ev);
     return ev;
   }
@@ -158,9 +167,10 @@ export class CommunityClient {
       const peer = dmPeer(id, e);
       if (this.blocked.has(peer)) continue;
       const prof = this.profiles.get(peer);
-      const text = prof ? decryptDm(id, e, prof.x25519) : null;
+      const payload = prof ? decryptDmPayload(id, e, prof.x25519) : null;
       const list = byPeer.get(peer) ?? [];
-      list.push({ id: e.id, from: e.pubkey, to: e.recipient!, at: e.created_at, text, mine: e.pubkey === id.pubkey });
+      list.push({ id: e.id, from: e.pubkey, to: e.recipient!, at: e.created_at, text: payload?.text ?? null, images: payload?.images ?? [],
+        mine: e.pubkey === id.pubkey });
       byPeer.set(peer, list);
     }
     return [...byPeer.entries()]
@@ -171,14 +181,91 @@ export class CommunityClient {
       .sort((a, b) => b.lastAt - a.lastAt);
   }
 
-  /** Encrypts on this phone and sends; the relay only sees ciphertext. */
-  async sendDM(peerPubkey: string, text: string): Promise<CommunityEvent> {
+  /**
+   * Encrypts on this phone and sends; the relay only sees ciphertext. Photos
+   * are encrypted with their own keys, which go inside the message.
+   */
+  async sendDM(peerPubkey: string, text: string, images: Uint8Array[] = []): Promise<CommunityEvent> {
     const prof = (await this.loadProfiles([peerPubkey])).get(peerPubkey);
     if (!prof) throw new Error("This person hasn't published an encryption key yet.");
-    const ev = encryptDm(this.need(), { pubkey: peerPubkey, x25519: prof.x25519 }, text, nowSec(), this.random);
+    if (images.length > MAX_IMAGES) throw new Error(`Up to ${MAX_IMAGES} photos per message.`);
+    const refs: DmImage[] = [];
+    for (const img of images) {
+      const enc = encryptBlob(img, this.random);
+      refs.push({ blob: await this.upload(enc.ciphertext), key: enc.key, nonce: enc.nonce });
+    }
+    const ev = encryptDm(this.need(), { pubkey: peerPubkey, x25519: prof.x25519 }, text, nowSec(), this.random, refs);
     await this.api.submitCommunityEvent(ev);
     this.dms.set(ev.id, ev);
     this.arrival.set(ev.id, this.arrival.size);
     return ev;
+  }
+
+  // -------------------------------------------------------------- images
+
+  private async upload(data: Uint8Array): Promise<string> {
+    const r = await this.api.uploadCommunityBlob(b64urlEncode(data));
+    if (r.hash !== blobHash(data)) throw new Error('The relay filed the photo under the wrong hash.');
+    this.blobs.set(r.hash, Promise.resolve(data));
+    return r.hash;
+  }
+
+  /** Fetches a blob and checks it hashes to what the signed post or message named. */
+  private blob(hash: string): Promise<Uint8Array> {
+    let p = this.blobs.get(hash);
+    if (!p) {
+      p = this.api.communityBlob(hash).then((r) => {
+        const data = b64urlDecode(r.data);
+        if (blobHash(data) !== hash) throw new Error('A relay sent a photo that does not match.');
+        return data;
+      });
+      p.catch(() => this.blobs.delete(hash));
+      this.blobs.set(hash, p);
+    }
+    return p;
+  }
+
+  /** A channel photo as JPEG bytes. */
+  postImage(hash: string): Promise<Uint8Array> {
+    return this.blob(hash);
+  }
+
+  /** A DM photo, decrypted on this phone. */
+  async dmImage(img: DmImage): Promise<Uint8Array> {
+    return decryptBlob(await this.blob(img.blob), img);
+  }
+
+  // -------------------------------------------------------------- key backup
+
+  /** Whether this account has a key backup on the relay. */
+  async hasBackup(): Promise<boolean> {
+    try {
+      await this.api.communityBackup();
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return false;
+      throw e;
+    }
+  }
+
+  /** Encrypts this phone's keys with the passphrase and stores the backup on the relay. */
+  async backUp(passphrase: string): Promise<void> {
+    await this.api.saveCommunityBackup(await makeBackup(this.need(), passphrase, this.random));
+  }
+
+  /**
+   * Restores keys from the relay's backup onto this phone. Call before
+   * ensureReady on a phone that has no identity yet.
+   */
+  async restore(passphrase: string): Promise<CommunityIdentity> {
+    const { backup } = await this.api.communityBackup();
+    const id = await openBackup(backup, passphrase);
+    await this.store.save(id);
+    return id;
+  }
+
+  /** Whether this phone already has community keys. */
+  async hasLocalIdentity(): Promise<boolean> {
+    return (await this.store.load()) !== null;
   }
 }

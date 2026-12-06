@@ -123,6 +123,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/community/dms", user(s.communityDMs))
 	mux.HandleFunc("GET /v1/community/profiles", user(s.communityProfiles))
 	mux.HandleFunc("POST /v1/community/reports", user(s.communityReport))
+	mux.HandleFunc("POST /v1/community/blobs", user(s.communityPutBlob))
+	mux.HandleFunc("GET /v1/community/blobs/{hash}", user(s.communityGetBlob))
+	mux.HandleFunc("GET /v1/community/backup", user(s.communityGetBackup))
+	mux.HandleFunc("PUT /v1/community/backup", user(s.communityPutBackup))
+	mux.HandleFunc("DELETE /v1/community/backup", user(s.communityDeleteBackup))
 
 	// Credits
 	mux.HandleFunc("GET /v1/credits/balance", user(s.balance))

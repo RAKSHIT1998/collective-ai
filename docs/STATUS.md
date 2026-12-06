@@ -63,8 +63,10 @@ What is not verified:
 | End-to-end encrypted direct messages (X25519 + HKDF + XChaCha20-Poly1305) | Tested + verified | Unit tests (tampering detected); live: decrypted across two coordinators; relays hold only ciphertext |
 | Relay replication between coordinators over libp2p (gossip + sync) | Tested + verified | Integration test with two relays on separate databases; live with two coordinator processes, separate PostgreSQL databases: identical event sets afterwards |
 | Moderation: reports, network-signed removal, author deletion, account deletion purge | Tested | Integration tests; removal spreads between relays and can't come back via sync; audited. Admin console "Community" tab |
-| Community screen in the app (channels, replies, DMs, block, report, delete) | Implemented | Typechecks and bundles; not run on a device |
-| Images / files, push, multi-device keys, forward secrecy | Not started | See `docs/community.md` limitations |
+| Community screen in the app (channels, replies, DMs, photos, key backup, block, report, delete) | Implemented | Typechecks and bundles; not run on a device |
+| Photos in channels and DMs (DM photos end-to-end encrypted), fetched between relays by hash | Verified | Integration tests (upload rules, removal by hash, relay-to-relay fetch and removal); live across two relays with separate databases. Photo picker and re-encoding not run on a phone |
+| Passphrase-encrypted key backup and restore | Verified | App unit tests (wrong passphrase refused, same identity restored); live: restored keys read an earlier DM. Restore screen not run on a phone |
+| Files and video, push, simultaneous multi-device keys, forward secrecy | Not started | See `docs/community.md` limitations |
 
 ## Product B — contributor system
 
@@ -82,7 +84,7 @@ What is not verified:
 
 | Feature | Status | Evidence / notes |
 |---|---|---|
-| Coordinator modules: auth, devices, workers, models, scheduler, inference, credits, metering, admin, audit | Tested | 20 integration tests and unit tests pass |
+| Coordinator modules: auth, devices, workers, models, scheduler, inference, credits, metering, admin, audit | Tested | 21 integration tests and unit tests pass |
 | Job lifecycle with leases, fencing, retries, idempotency, expiry, cancel | Tested | Integration tests incl. lease expiry → other worker, stale-worker fencing, retry limit |
 | Capability scheduler (filters, scoring, tiers) | Tested | Unit tests plus an integration test for hot-worker exclusion |
 | Resumable SSE | Verified | Live |

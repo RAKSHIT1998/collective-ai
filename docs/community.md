@@ -2,9 +2,10 @@
 
 The Community tab gives members:
 
-- **public channels**, with replies;
-- **end-to-end encrypted direct messages**;
+- **public channels**, with replies and photos;
+- **end-to-end encrypted direct messages**, with encrypted photos;
 - **profiles**;
+- **an encrypted key backup**, to move to a new phone;
 - **deletion, blocking and reporting**.
 
 Coordinators act as relays. Each keeps its own copy and exchanges events with
@@ -71,14 +72,54 @@ A direct message is encrypted on the sender's phone:
 
 Both people can decrypt the message. Relays store only ciphertext.
 
+### Photos
+
+Photos are stored as **blobs**, filed under the SHA-256 of their bytes.
+
+- The phone re-encodes each photo as a JPEG of at most 1280 px (under the
+  512 KB limit). Re-encoding writes only the pixels, so metadata such as the
+  location in the original file isn't copied. (Not yet checked on a real
+  phone.)
+- **Channel photos:** the post's signed text carries `{{image:<sha256>}}`
+  (up to 4). Because the hash is inside the signed post, a relay can't swap
+  the photo: the app checks that whatever it receives hashes to that value.
+- **DM photos:** each photo is encrypted on the phone with its own random
+  key (XChaCha20-Poly1305) and uploaded as an opaque blob. The key travels
+  only inside the encrypted message, so relays hold ciphertext only.
+- **Between relays:** blobs aren't pushed around. A relay that lacks a blob
+  asks its verified peers over `/collective/community-blob/1.0.0` the first
+  time someone needs it, checks the hash, and keeps a copy.
+- **Limits:** 512 KB per photo, 64 MB per account per relay, 30 uploads a
+  minute. Only members with a linked community key can upload.
+
+### Key backup
+
+A member can back up their keys from the Messages tab:
+
+1. They choose a passphrase of at least 12 characters.
+2. The phone derives a key from it with scrypt (N = 2^14, r = 8, p = 1) and
+   encrypts both secret keys with XChaCha20-Poly1305.
+3. The relay stores the result for their account. It can't decrypt it.
+
+On a new phone, signing in to the same account and opening Community offers
+to restore the keys with the passphrase. Old messages are readable again.
+
+Anyone who gets the backup (for example, the relay operator) can try to
+guess the passphrase offline, which is why it must be long. A forgotten
+passphrase can't be recovered by anyone.
+
 ### Removal
 
 - **Deletion by the author:** a signed `delete` event spreads like any
-  other. Every relay then wipes the text.
+  other. Every relay then wipes the text and deletes the post's photos.
+  Deleted photos are remembered by hash, so they can't be uploaded or
+  fetched again.
 - **Moderator removal and account deletion:** the coordinator issues a
   *purge* signed with the network key. Every relay verifies the purge,
-  deletes the content and keeps a record, so the content can't come back
-  through sync. Removals are audited.
+  deletes the content (photos included) and keeps a record, so the content
+  can't come back through sync. Removals are audited. Account deletion also
+  removes everything the account uploaded to that relay, including DM photo
+  ciphertext, and its key backup.
 
 ## What relays can and cannot see
 
@@ -86,18 +127,25 @@ Both people can decrypt the message. Relays store only ciphertext.
 |---|---|---|
 | Channel posts | Everything (they are public) | Change them |
 | Direct messages | Who messaged whom, when, and the size | Read or change the text |
+| Photos | Channel photos; for DM photos, only the ciphertext and its size | See DM photos or swap any photo |
+| Key backup | That one exists, and its size | Open it without the passphrase |
 | Keys | Public keys | Private keys: they stay in the phone's keystore |
 
 ## Limitations
 
 - **No forward secrecy.** Keys are long-lived. Anyone who later gets a
   phone's keys can read that phone's past DMs.
-- **Keys exist only on one phone.** If the phone is lost, its past DMs are
-  lost too. There is no multi-device support or key backup yet.
+- **One phone at a time.** Keys can be moved to a new phone with the
+  backup, but two phones can't use the same identity at once in a managed
+  way. Without a backup, a lost phone means lost DMs.
 - **Names aren't unique.** Check the key fingerprint, shown next to every
   name.
-- **Text only.** Images and files aren't supported yet. Updates arrive by
+- **Photos only.** Other files and video aren't supported. Updates arrive by
   polling every 4–5 s; there is no push.
+- **Photos removed by hash.** Deleting a post removes its photos by hash, so
+  an identical photo in someone else's post disappears too.
+- **DM photo ciphertext on other relays** stays after account deletion until
+  removed by an operator; it can't be read without the key in the message.
 - **Relays are coordinators.** Relaying is peer to peer between them, but
   phones relay nothing themselves. Running a relay means running a
   coordinator with the network signing key, which only the operator holds.
@@ -147,5 +195,13 @@ Afterwards both databases held identical event sets.
 **Found and fixed along the way:** deleting an account always failed with a
 500. The audit-log insert used one SQL parameter as both a uuid and text.
 
-**Not verified:** the Community screen on a real phone. Like the rest of the
+**Live, photos and backup (2026-12-06):** on the same two-relay setup, a
+200 KB photo posted on A was fetched by B from A and matched byte for byte;
+a DM photo sent from B was decrypted on A while both relays held only
+ciphertext; Ada backed up her keys, a wrong passphrase was refused, and a
+"new phone" restored the same key and read her earlier DM. Each relay's
+database showed the other's upload as "fetched from peer".
+
+**Not verified:** the Community screen on a real phone, including the photo
+picker and re-encoding. Like the rest of the
 app UI, it typechecks and bundles but hasn't run on a device.

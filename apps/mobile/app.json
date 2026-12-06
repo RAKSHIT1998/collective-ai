@@ -39,6 +39,14 @@
       "expo-secure-store",
       "expo-background-task",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose photos to share in Community. Only the photos you pick are read.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#7C9CFF"

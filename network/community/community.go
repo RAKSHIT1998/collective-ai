@@ -149,6 +149,9 @@ func Validate(e Event, now time.Time) error {
 		if e.ReplyTo != "" && !isID(e.ReplyTo) {
 			return invalid("reply_to")
 		}
+		if len(ImageRefs(e.Content)) > MaxImages || strings.Count(e.Content, "{{image:") != len(imageRe.FindAllString(e.Content, -1)) {
+			return invalid("post images")
+		}
 	case KindDM:
 		if e.Channel != "" || e.ReplyTo != "" || len(e.Content) > MaxDMSize {
 			return invalid("dm fields")
@@ -238,4 +241,21 @@ func VerifyPurge(pub ed25519.PublicKey, sp SignedPurge) (Purge, error) {
 		return Purge{}, invalid("purge content")
 	}
 	return p, nil
+}
+
+// Images in posts. A post's content may carry up to MaxImages references
+// of the form {{image:<sha256 hex>}} to blobs relays store by hash. The
+// reference is part of the signed content, so a relay can't swap the image:
+// any blob served for it must hash to the same value.
+const MaxImages = 4
+
+var imageRe = regexp.MustCompile(`\{\{image:([0-9a-f]{64})\}\}`)
+
+// ImageRefs returns the blob hashes a post references, in order.
+func ImageRefs(content string) []string {
+	var out []string
+	for _, m := range imageRe.FindAllStringSubmatch(content, -1) {
+		out = append(out, m[1])
+	}
+	return out
 }

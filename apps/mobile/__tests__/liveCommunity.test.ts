@@ -3,7 +3,7 @@
 // Enabled when LIVE_COMMUNITY_A and LIVE_COMMUNITY_B are set.
 import { randomBytes } from 'crypto';
 import { ApiClient, MemoryTokenStore } from '../src/core/api';
-import { CommunityIdentity } from '../src/core/community';
+import { CommunityIdentity, parsePost } from '../src/core/community';
 import { CommunityClient, IdentityStore } from '../src/core/communityClient';
 
 const A = process.env.LIVE_COMMUNITY_A;
@@ -81,6 +81,41 @@ live('community across two independent coordinators', () => {
     await ada.client.deletePost(hello.id);
     await until('deletion on B', async () => !(await bo.client.posts(channel)).some((p) => p.event.id === hello.id));
 
+    // A photo posted on A is shown on B: B's relay fetches it from A by hash.
+    const photo = new Uint8Array(randomBytes(200_000)); // stands in for a JPEG
+    const pic = await ada.client.post(channel, 'A photo from relay A', undefined, [photo]);
+    const picOnB = await until('photo post on B', async () => (await bo.client.posts(channel)).find((p) => p.event.id === pic.id));
+    const hash = parsePost(picOnB.event.content).images[0];
+    const fetched = await until('photo bytes on B', async () => { try { return await bo.client.postImage(hash); } catch { return undefined; } });
+    expect(Buffer.from(fetched).equals(Buffer.from(photo))).toBe(true);
+
+    // A photo in a DM from B: the relays only ever hold ciphertext.
+    const secret = new TextEncoder().encode('PRIVATE-PHOTO-BYTES '.repeat(500));
+    await bo.client.sendDM(ada.client.identity!.pubkey, 'photo for you', [secret]);
+    const withPhoto = await until('DM photo on A', async () => {
+      await ada.client.syncDMs();
+      const x = (await ada.client.conversations()).find((c) => c.peer.pubkey === bo.client.identity!.pubkey);
+      return x?.messages.find((m) => m.images.length === 1);
+    });
+    const blobOnRelay = await bo.api.communityBlob(withPhoto.images[0].blob);
+    expect(Buffer.from(blobOnRelay.data, 'base64url').includes(Buffer.from('PRIVATE-PHOTO'))).toBe(false);
+    const opened = await until('DM photo decrypted on A', async () => { try { return await ada.client.dmImage(withPhoto.images[0]); } catch { return undefined; } });
+    expect(new TextDecoder().decode(opened)).toBe(new TextDecoder().decode(secret));
+
+    // Ada backs up her keys, then "moves to a new phone" (empty key store)
+    // and restores them: the same identity, able to read the old DM.
+    await ada.client.backUp('ada correct horse battery staple');
+    const newPhone = new CommunityClient(ada.api, memoryStore(), random);
+    await expect(newPhone.restore('wrong passphrase here')).rejects.toThrow('Wrong passphrase.');
+    const restored = await newPhone.restore('ada correct horse battery staple');
+    expect(restored.pubkey).toBe(ada.client.identity!.pubkey);
+    await newPhone.ensureReady(ada.me.id, 'Ada');
+    await newPhone.syncDMs();
+    const again = (await newPhone.conversations()).find((c) => c.peer.pubkey === bo.client.identity!.pubkey);
+    expect(again?.messages.some((m) => m.text === 'Private: the meetup is at 6pm')).toBe(true);
+
+    // eslint-disable-next-line no-console
+    console.log(JSON.stringify({ live_media: { photo_bytes_on_b: fetched.length, dm_photo_relay_ciphertext_only: true, restored_same_key: true } }));
     // eslint-disable-next-line no-console
     console.log(JSON.stringify({ live_community: { channel, post_on_b: seenOnB.event.content, reply_on_a: replyOnA.event.content,
       dm_on_a: conv.messages[0].text, dm_on_b: back.messages[1].text, deletion_reached_b: true } }));

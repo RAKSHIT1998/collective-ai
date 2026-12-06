@@ -308,6 +308,12 @@ export class ApiClient {
   communityProfiles = (q: { pubkeys?: string[]; search?: string }) =>
     this.request<{ data: CommunityEvent[] }>('GET', `/v1/community/profiles?${q.search ? `q=${encodeURIComponent(q.search)}` : `pubkeys=${(q.pubkeys ?? []).map(encodeURIComponent).join(',')}`}`);
   reportCommunityEvent = (eventId: string, reason: string) => this.request<{ ok: boolean }>('POST', '/v1/community/reports', { event_id: eventId, reason });
+  /** Blobs travel as base64url in JSON. */
+  uploadCommunityBlob = (data: string) => this.request<{ hash: string; size: number }>('POST', '/v1/community/blobs', { data });
+  communityBlob = (hash: string) => this.request<{ hash: string; data: string }>('GET', `/v1/community/blobs/${hash}`);
+  communityBackup = () => this.request<{ backup: string; updated_at: string }>('GET', '/v1/community/backup');
+  saveCommunityBackup = (backup: string) => this.request<void>('PUT', '/v1/community/backup', { backup });
+  deleteCommunityBackup = () => this.request<void>('DELETE', '/v1/community/backup');
 
   // ---------------------------------------------------------------- shared inference
   submitJob(req: {

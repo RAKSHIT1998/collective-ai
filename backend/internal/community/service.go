@@ -149,7 +149,10 @@ func (s *Service) store(ctx context.Context, e cp.Event, origin string) (bool, e
 		}
 		stored = tag.RowsAffected() == 1
 		if stored && e.Kind == cp.KindDelete {
-			// Only the author's own event is deleted; its text is wiped.
+			// Only the author's own event is deleted; its text and images are wiped.
+			if err := removePostImages(ctx, tx, `id=$1 AND pubkey=$2`, e.Content, e.PubKey); err != nil {
+				return err
+			}
 			_, err = tx.Exec(ctx, `UPDATE community_events SET content='', deleted=true WHERE id=$1 AND pubkey=$2 AND kind<>'delete'`, e.Content, e.PubKey)
 		}
 		return err
@@ -201,10 +204,16 @@ func (s *Service) ApplyPurge(ctx context.Context, sp cp.SignedPurge) (bool, erro
 		}
 		applied = true
 		if p.EventID != "" {
+			if err := removePostImages(ctx, tx, `id=$1`, p.EventID); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `DELETE FROM community_events WHERE id=$1`, p.EventID); err != nil {
 				return err
 			}
 			_, err = tx.Exec(ctx, `UPDATE community_reports SET status='removed' WHERE event_id=$1 AND status='open'`, p.EventID)
+			return err
+		}
+		if err := removePostImages(ctx, tx, `pubkey=$1`, p.PubKey); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM community_events WHERE pubkey=$1`, p.PubKey); err != nil {
@@ -227,7 +236,12 @@ func (s *Service) PurgeUser(ctx context.Context, userID string) error {
 			return err
 		}
 	}
-	return nil
+	// Everything they uploaded here, including DM image ciphertext, and
+	// their key backup.
+	if _, err := s.DB.Exec(ctx, `DELETE FROM community_blobs WHERE uploader=$1::uuid`, userID); err != nil {
+		return err
+	}
+	return s.DeleteBackup(ctx, userID)
 }
 
 // Channel is a channel with recent activity.

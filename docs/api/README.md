@@ -38,6 +38,8 @@ re-checked against the database on every request).
 | GET /v1/community/dms | user | Your encrypted DMs after a cursor (`?after=`) |
 | GET /v1/community/profiles | user | `?pubkeys=a,b` or `?q=name` |
 | POST /v1/community/reports; GET /v1/community/status | user | Report an event; relay peers |
+| POST /v1/community/blobs; GET /v1/community/blobs/{sha256} | user | Upload a photo (`{"data": base64url}`, ≤ 512 KB, needs a linked key, 30/min) / fetch one by hash, from peer relays if needed |
+| GET/PUT/DELETE /v1/community/backup | user | Your passphrase-encrypted key backup (opaque to the relay, ≤ 4096 chars) |
 | /v1/developer/api-keys, /usage | user | API keys and per-request usage |
 | POST /v1/chat/completions | key/user | [OpenAI-compatible](openai-compatibility.md) |
 | /v1/admin/… | admin | Overview, workers, jobs (no content), models, users, credits, community reports and removal, audit |

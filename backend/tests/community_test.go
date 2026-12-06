@@ -257,10 +257,91 @@ func TestCommunityRelaysReplicateOverP2P(t *testing.T) {
 	}
 	eventually(t, "A to apply B's removal", func() bool { return !a.has(t, live.ID) })
 
+	// An image uploaded on A is fetched by B from A on first request, by
+	// hash; removing the post removes the image on both relays.
+	img := []byte("\xff\xd8\xff fake jpeg bytes for the relay test")
+	hash, err := a.svc.PutBlob(ctx, a.user, img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pic := post("a picture {{image:" + hash + "}}")
+	eventually(t, "B to receive the picture post", func() bool { return b.has(t, pic.ID) })
+	if got, err := b.svc.GetBlob(ctx, hash); err != nil || string(got) != string(img) {
+		t.Fatalf("B could not fetch the image from A: %v", err)
+	}
+	if err := a.svc.Purge(ctx, cp.Purge{EventID: pic.ID, Reason: "test removal"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "B to drop the removed image", func() bool { _, err := b.svc.GetBlob(ctx, hash); return err != nil })
+	if _, err := a.svc.GetBlob(ctx, hash); err == nil {
+		t.Fatal("A still serves the removed image")
+	}
+
 	// A forged event (valid shape, wrong signature) is never stored.
 	forged := cp.Sign(k, cp.Event{Kind: cp.KindPost, Channel: "general", CreatedAt: time.Now().Unix(), Content: "real"})
 	forged.Content = "forged"
 	if _, rejected, _ := b.svc.ApplyPage(ctx, community.SyncPage{Events: []cp.Event{forged}}, "test"); rejected != 1 || b.has(t, forged.ID) {
 		t.Fatal("forged event accepted by a relay")
+	}
+}
+
+// Images: only members with a linked key can upload; posts reference images
+// by hash; deleting the post deletes the image and it can't be re-uploaded.
+// Key backups are per account and opaque. Deleting the account removes both.
+func TestCommunityImagesAndBackup(t *testing.T) {
+	e := setup(t)
+	alice := e.member("Alice")
+	stranger, _ := e.user()
+	img := []byte("\xff\xd8\xff pretend this is a JPEG")
+	if r := e.call("POST", "/v1/community/blobs", stranger, map[string]string{"data": protocol.B64(img)}); r.Status != 403 {
+		t.Fatalf("upload without a community key: %d", r.Status)
+	}
+	if r := e.call("POST", "/v1/community/blobs", alice.token, map[string]string{"data": protocol.B64(make([]byte, community.MaxBlobBytes+1))}); r.Status != 413 {
+		t.Fatalf("oversized upload: %d", r.Status)
+	}
+	up := e.must(e.call("POST", "/v1/community/blobs", alice.token, map[string]string{"data": protocol.B64(img)}), 201)
+	hash := up["hash"].(string)
+	if hash != community.BlobHash(img) {
+		t.Fatal("hash is not the SHA-256 of the bytes")
+	}
+	got := e.must(e.call("GET", "/v1/community/blobs/"+hash, stranger, nil), 200)
+	if b, _ := protocol.FromB64(got["data"].(string)); string(b) != string(img) {
+		t.Fatal("blob changed")
+	}
+	pic := alice.sign(cp.Event{Kind: cp.KindPost, Channel: "show-and-tell", Content: "my cat {{image:" + hash + "}}"})
+	e.must(e.call("POST", "/v1/community/events", alice.token, pic), 201)
+	e.must(e.call("POST", "/v1/community/events", alice.token, alice.sign(cp.Event{Kind: cp.KindDelete, Content: pic.ID})), 201)
+	if r := e.call("GET", "/v1/community/blobs/"+hash, stranger, nil); r.Status != 404 {
+		t.Fatalf("deleted post's image still served: %d", r.Status)
+	}
+	if r := e.call("POST", "/v1/community/blobs", alice.token, map[string]string{"data": protocol.B64(img)}); r.Status != 410 {
+		t.Fatalf("removed image re-uploaded: %d", r.Status)
+	}
+
+	// Backups.
+	if r := e.call("GET", "/v1/community/backup", alice.token, nil); r.Status != 404 {
+		t.Fatalf("backup before saving: %d", r.Status)
+	}
+	if r := e.call("PUT", "/v1/community/backup", alice.token, map[string]string{"backup": strings.Repeat("x", community.MaxBackupChars+1)}); r.Status != 400 {
+		t.Fatalf("oversized backup: %d", r.Status)
+	}
+	e.must(e.call("PUT", "/v1/community/backup", alice.token, map[string]string{"backup": `{"v":1,"ciphertext":"opaque"}`}), 204)
+	if b := e.must(e.call("GET", "/v1/community/backup", alice.token, nil), 200); b["backup"] != `{"v":1,"ciphertext":"opaque"}` {
+		t.Fatalf("backup %v", b)
+	}
+	if r := e.call("GET", "/v1/community/backup", stranger, nil); r.Status != 404 {
+		t.Fatal("another account's backup visible")
+	}
+
+	// Account deletion removes uploads (including unreferenced ones, like DM
+	// image ciphertext) and the backup.
+	dm := []byte("ciphertext of a DM image")
+	e.must(e.call("POST", "/v1/community/blobs", alice.token, map[string]string{"data": protocol.B64(dm)}), 201)
+	e.must(e.call("DELETE", "/v1/me", alice.token, map[string]string{"confirm": "DELETE MY ACCOUNT"}), 204)
+	var blobs, backups int
+	e.db.QueryRow(context.Background(), `SELECT count(*) FROM community_blobs`).Scan(&blobs)
+	e.db.QueryRow(context.Background(), `SELECT count(*) FROM community_key_backups`).Scan(&backups)
+	if blobs != 0 || backups != 0 {
+		t.Fatalf("after account deletion: %d blobs, %d backups", blobs, backups)
 	}
 }

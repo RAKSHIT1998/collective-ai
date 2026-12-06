@@ -16,6 +16,7 @@
 import { ed25519, x25519 } from '@noble/curves/ed25519';
 import { sha256 } from '@noble/hashes/sha256';
 import { hkdf } from '@noble/hashes/hkdf';
+import { scryptAsync } from '@noble/hashes/scrypt';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha';
 import { b64urlEncode } from './mobileWorker';
@@ -60,12 +61,15 @@ export function newIdentity(random: RandomBytes): CommunityIdentity {
   const seed = random(32);
   const xPriv = random(32);
   if (seed.length !== 32 || xPriv.length !== 32) throw new Error('random source returned the wrong length');
-  return {
-    seed: b64urlEncode(seed),
-    x25519Priv: b64urlEncode(xPriv),
-    pubkey: b64urlEncode(ed25519.getPublicKey(seed)),
-    x25519Pub: b64urlEncode(x25519.getPublicKey(xPriv)),
-  };
+  return identityFromSecrets(b64urlEncode(seed), b64urlEncode(xPriv));
+}
+
+/** Rebuilds an identity from its two secrets (used when restoring a backup). */
+export function identityFromSecrets(seed: string, x25519Priv: string): CommunityIdentity {
+  const s = b64urlDecode(seed);
+  const x = b64urlDecode(x25519Priv);
+  if (s.length !== 32 || x.length !== 32) throw new Error('This backup is damaged.');
+  return { seed, x25519Priv, pubkey: b64urlEncode(ed25519.getPublicKey(s)), x25519Pub: b64urlEncode(x25519.getPublicKey(x)) };
 }
 
 /** Length-prefixed canonical encoding; identical to the Go relay's. */
@@ -143,14 +147,27 @@ function dmAad(sender: string, recipient: string, createdAt: number): Uint8Array
   return utf8ToBytes(`collective-dm-aad-v1\n${sender}\n${recipient}\n${createdAt}`);
 }
 
-/** Encrypts text for a recipient whose verified profile gave their X25519 key. */
-export function encryptDm(id: CommunityIdentity, recipient: { pubkey: string; x25519: string }, text: string, nowSec: number, random: RandomBytes): CommunityEvent {
+/**
+ * An image in a DM. The image bytes are encrypted with their own random key
+ * (encryptBlob) and uploaded as an opaque blob; the key and nonce travel
+ * only inside the encrypted message.
+ */
+export interface DmImage { blob: string; key: string; nonce: string }
+
+export interface DmPayload { text: string; images: DmImage[] }
+
+const isDmImage = (x: any): x is DmImage =>
+  x && typeof x.blob === 'string' && /^[0-9a-f]{64}$/.test(x.blob) && typeof x.key === 'string' && typeof x.nonce === 'string';
+
+/** Encrypts text (and image references) for a recipient whose verified profile gave their X25519 key. */
+export function encryptDm(id: CommunityIdentity, recipient: { pubkey: string; x25519: string }, text: string, nowSec: number, random: RandomBytes, images: DmImage[] = []): CommunityEvent {
   const t = text.trim();
-  if (!t) throw new Error('Write something first.');
+  if (!t && images.length === 0) throw new Error('Write something first.');
+  if (images.length > MAX_IMAGES) throw new Error(`Up to ${MAX_IMAGES} photos per message.`);
   if (recipient.pubkey === id.pubkey) throw new Error("You can't message yourself.");
   const nonce = random(24);
   const key = dmKey(id.x25519Priv, recipient.x25519, id.pubkey, recipient.pubkey);
-  const ct = xchacha20poly1305(key, nonce, dmAad(id.pubkey, recipient.pubkey, nowSec)).encrypt(utf8ToBytes(JSON.stringify({ text: t })));
+  const ct = xchacha20poly1305(key, nonce, dmAad(id.pubkey, recipient.pubkey, nowSec)).encrypt(utf8ToBytes(JSON.stringify(images.length ? { text: t, images } : { text: t })));
   const content = JSON.stringify({ v: 1, nonce: b64urlEncode(nonce), ciphertext: b64urlEncode(ct) });
   if (content.length > 16 << 10) throw new Error('That message is too long.');
   return signEvent(id, { kind: 'dm', created_at: nowSec, recipient: recipient.pubkey, content });
@@ -162,6 +179,11 @@ export function encryptDm(id: CommunityIdentity, recipient: { pubkey: string; x2
  * event is forged, not ours, or doesn't decrypt.
  */
 export function decryptDm(id: CommunityIdentity, e: CommunityEvent, peerX25519: string): string | null {
+  return decryptDmPayload(id, e, peerX25519)?.text ?? null;
+}
+
+/** Like decryptDm, with the message's images. */
+export function decryptDmPayload(id: CommunityIdentity, e: CommunityEvent, peerX25519: string): DmPayload | null {
   if (e.kind !== 'dm' || !e.recipient || !verifyEvent(e)) return null;
   if (e.pubkey !== id.pubkey && e.recipient !== id.pubkey) return null;
   try {
@@ -169,8 +191,10 @@ export function decryptDm(id: CommunityIdentity, e: CommunityEvent, peerX25519: 
     if (env.v !== 1) return null;
     const key = dmKey(id.x25519Priv, peerX25519, e.pubkey, e.recipient);
     const pt = xchacha20poly1305(key, b64urlDecode(env.nonce), dmAad(e.pubkey, e.recipient, e.created_at)).decrypt(b64urlDecode(env.ciphertext));
-    const msg = JSON.parse(new TextDecoder().decode(pt)) as { text?: string };
-    return typeof msg.text === 'string' ? msg.text : null;
+    const msg = JSON.parse(new TextDecoder().decode(pt)) as { text?: string; images?: unknown };
+    if (typeof msg.text !== 'string') return null;
+    const images = Array.isArray(msg.images) ? msg.images.filter(isDmImage).slice(0, MAX_IMAGES) : [];
+    return { text: msg.text, images };
   } catch {
     return null;
   }
@@ -184,3 +208,80 @@ export function fingerprint(pubkey: string): string {
   const h = bytesToHex(sha256(utf8ToBytes(pubkey)));
   return `${h.slice(0, 4)}-${h.slice(4, 8)}-${h.slice(8, 12)}`.toUpperCase();
 }
+
+// ---------------------------------------------------------------- images
+
+/** Up to this many images per post or DM (the relays enforce it for posts). */
+export const MAX_IMAGES = 4;
+const IMAGE_RE = /\{\{image:([0-9a-f]{64})\}\}/g;
+
+/** The token a post's (signed) content uses to reference an image blob. */
+export const imageToken = (hash: string) => `{{image:${hash}}}`;
+
+/** Splits a post's content into its text and the image hashes it references. */
+export function parsePost(content: string): { text: string; images: string[] } {
+  const images = [...content.matchAll(IMAGE_RE)].map((m) => m[1]);
+  return { text: content.replace(IMAGE_RE, '').trim(), images };
+}
+
+/** A post's content: text then image tokens, one per line. */
+export function postContent(text: string, imageHashes: string[]): string {
+  if (imageHashes.length > MAX_IMAGES) throw new Error(`Up to ${MAX_IMAGES} photos per post.`);
+  return [text.trim(), ...imageHashes.map(imageToken)].filter(Boolean).join('\n');
+}
+
+const BLOB_AAD = utf8ToBytes('collective-dm-image-v1');
+
+/** Encrypts image bytes for a DM with a fresh random key. */
+export function encryptBlob(data: Uint8Array, random: RandomBytes): { ciphertext: Uint8Array; key: string; nonce: string } {
+  const key = random(32);
+  const nonce = random(24);
+  return { ciphertext: xchacha20poly1305(key, nonce, BLOB_AAD).encrypt(data), key: b64urlEncode(key), nonce: b64urlEncode(nonce) };
+}
+
+/** Decrypts a DM image; throws if the blob was altered. */
+export function decryptBlob(ciphertext: Uint8Array, img: Pick<DmImage, 'key' | 'nonce'>): Uint8Array {
+  return xchacha20poly1305(b64urlDecode(img.key), b64urlDecode(img.nonce), BLOB_AAD).decrypt(ciphertext);
+}
+
+/** The SHA-256 a relay will file a blob under. */
+export const blobHash = (data: Uint8Array) => bytesToHex(sha256(data));
+
+// ---------------------------------------------------------------- key backup
+//
+// The identity (signing seed and DM key) is encrypted with a key derived
+// from a passphrase (scrypt), then stored on the relay, which can't read it.
+// Anyone who gets the backup can try to guess the passphrase offline, so
+// the passphrase must be long.
+
+export const MIN_PASSPHRASE = 12;
+const BACKUP_AAD = utf8ToBytes('collective-identity-backup-v1');
+// scrypt cost: 2^14 × 8 × 128 bytes = 16 MiB of memory per guess. Stored in
+// the backup, so it can be raised later without breaking old backups.
+const SCRYPT = { N: 1 << 14, r: 8, p: 1 };
+
+export async function makeBackup(id: CommunityIdentity, passphrase: string, random: RandomBytes): Promise<string> {
+  if (passphrase.length < MIN_PASSPHRASE) throw new Error(`Use a passphrase of at least ${MIN_PASSPHRASE} characters.`);
+  const salt = random(16);
+  const nonce = random(24);
+  const key = await scryptAsync(utf8ToBytes(passphrase.normalize('NFKC')), salt, { ...SCRYPT, dkLen: 32 });
+  const pt = utf8ToBytes(JSON.stringify({ seed: id.seed, x25519Priv: id.x25519Priv }));
+  const ct = xchacha20poly1305(key, nonce, BACKUP_AAD).encrypt(pt);
+  return JSON.stringify({ v: 1, kdf: 'scrypt', ...SCRYPT, salt: b64urlEncode(salt), nonce: b64urlEncode(nonce), ciphertext: b64urlEncode(ct) });
+}
+
+/** Opens a backup. Throws "Wrong passphrase" when it doesn't decrypt. */
+export async function openBackup(backup: string, passphrase: string): Promise<CommunityIdentity> {
+  const b = JSON.parse(backup) as { v: number; kdf: string; N: number; r: number; p: number; salt: string; nonce: string; ciphertext: string };
+  if (b.v !== 1 || b.kdf !== 'scrypt' || b.N > 1 << 20 || b.r > 32 || b.p > 4) throw new Error('This backup is from a newer app version.');
+  const key = await scryptAsync(utf8ToBytes(passphrase.normalize('NFKC')), b64urlDecode(b.salt), { N: b.N, r: b.r, p: b.p, dkLen: 32 });
+  let pt: Uint8Array;
+  try {
+    pt = xchacha20poly1305(key, b64urlDecode(b.nonce), BACKUP_AAD).decrypt(b64urlDecode(b.ciphertext));
+  } catch {
+    throw new Error('Wrong passphrase.');
+  }
+  const { seed, x25519Priv } = JSON.parse(new TextDecoder().decode(pt)) as { seed: string; x25519Priv: string };
+  return identityFromSecrets(seed, x25519Priv);
+}
+

@@ -118,3 +118,27 @@ func TestBindingAndPurge(t *testing.T) {
 		t.Fatal("purge accepted under a key that is not the network key")
 	}
 }
+
+func TestPostImages(t *testing.T) {
+	now := time.Now()
+	h := strings.Repeat("ab", 32)
+	ok := Sign(seedKey(), Event{CreatedAt: now.Unix(), Kind: KindPost, Channel: "general", Content: "look {{image:" + h + "}}"})
+	if err := Validate(ok, now); err != nil {
+		t.Fatal(err)
+	}
+	if refs := ImageRefs(ok.Content); len(refs) != 1 || refs[0] != h {
+		t.Fatalf("refs %v", refs)
+	}
+	only := Sign(seedKey(), Event{CreatedAt: now.Unix(), Kind: KindPost, Channel: "general", Content: "{{image:" + h + "}}"})
+	if err := Validate(only, now); err != nil {
+		t.Fatal("image-only post refused:", err)
+	}
+	for name, content := range map[string]string{
+		"too many":  strings.Repeat("{{image:"+h+"}}", MaxImages+1),
+		"malformed": "{{image:XYZ}}",
+	} {
+		if Validate(Sign(seedKey(), Event{CreatedAt: now.Unix(), Kind: KindPost, Channel: "general", Content: content}), now) == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

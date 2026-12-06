@@ -1,7 +1,8 @@
 // Community keys live in the device keystore (Keychain / Android Keystore via
-// SecureStore), one identity per coordinator account, never synced off the
-// phone. Losing the phone loses access to past direct messages: that is the
-// cost of keys no server holds.
+// SecureStore), one identity per coordinator account. They leave the phone
+// only if the member makes a passphrase-encrypted backup (communityClient
+// backUp), which the relay stores but cannot open. Without a backup, losing
+// the phone loses access to past direct messages.
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
