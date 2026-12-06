@@ -311,6 +311,33 @@ func (r *Runner) saveState() error {
 	return os.Rename(tmp, r.StateFile)
 }
 
+// postedTitles is the set of headline lines of the bot's newest posts on
+// its relays (at most 200 each). Empty if no relay answers.
+func (r *Runner) postedTitles(ctx context.Context, pub string) map[string]bool {
+	out := map[string]bool{}
+	for _, base := range r.Relays {
+		req, err := http.NewRequestWithContext(ctx, "GET", base+"/v1/relay/feed?limit=200&authors="+url.QueryEscape(pub), nil)
+		if err != nil {
+			continue
+		}
+		res, err := r.client().Do(req)
+		if err != nil {
+			continue
+		}
+		var body struct {
+			Data []cp.Event `json:"data"`
+		}
+		_ = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&body)
+		res.Body.Close()
+		for _, e := range body.Data {
+			if e.PubKey == pub && e.Kind == cp.KindPost {
+				out[strings.SplitN(e.Content, "\n", 2)[0]] = true
+			}
+		}
+	}
+	return out
+}
+
 // RunOnce publishes every bot's profile and its new headlines. It returns
 // how many posts at least one relay accepted.
 func (r *Runner) RunOnce(ctx context.Context) (int, error) {
@@ -334,6 +361,10 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 		if err := r.ensureAccount(ctx, b, priv, k); err != nil {
 			errs = append(errs, err)
 		}
+		// The record of what was posted lives on local disk, which a free host
+		// wipes on restart; the relay's database may not be wiped. Headlines the
+		// bot already has on a relay are not posted again.
+		onRelay := r.postedTitles(ctx, protocol.B64(priv.Public().(ed25519.PublicKey)))
 		for _, f := range b.Feeds {
 			items, err := r.fetch(ctx, f.URL)
 			if err != nil {
@@ -347,6 +378,10 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 				}
 				key := itemKey(f.URL, it)
 				if _, done := r.seen[key]; done {
+					continue
+				}
+				if onRelay[cut(clean(it.Title), 200)] {
+					r.seen[key] = r.now().Unix()
 					continue
 				}
 				if !it.Published.IsZero() && r.now().Sub(it.Published) > r.maxAge() {

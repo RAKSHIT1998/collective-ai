@@ -64,6 +64,26 @@ after 30 days.
   not part of this deployment. The web app's console and earnings pages
   show it as unreachable.
 
+## Keeping the data: a free Neon database
+
+Set `DATABASE_URL` on the relay service to an outside Postgres and the
+relay uses it instead of the container's own: accounts, posts, photos and
+messages then survive restarts. Neon's free plan needs no card:
+
+1. Sign up at neon.tech and create a project (region: AWS Asia Pacific
+   (Singapore), next to the relay).
+2. Dashboard → Connect → copy the connection string
+   (`postgresql://…neon.tech/neondb?sslmode=require&channel_binding=require`).
+3. Render → collective-relay → Environment → add `DATABASE_URL` with that
+   value → Save. Render redeploys; the relay creates its tables itself.
+
+The string holds the database password: paste it only into Render, never
+into a chat, issue or commit. The free plan has 0.5 GB of storage; photos
+are the largest part. The news bots check their recent posts on the relay
+before posting, so a restart doesn't repeat headlines. Verified locally:
+the image on an outside database kept its 18 bot accounts and 36 events
+across a restart, with no duplicates.
+
 ## Set it up yourself
 
 1. Fork or push this repository to GitHub.

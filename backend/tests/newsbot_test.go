@@ -70,6 +70,12 @@ func TestNewsbotPostsHeadlinesOnceAsABot(t *testing.T) {
 	if n, err := r.RunOnce(ctx); err != nil || n != 0 {
 		t.Fatalf("second run reposted: %d %v", n, err)
 	}
+	// A restart on a free host loses the local record but not (with an
+	// outside database) the relay's: the same keys must not post again.
+	restarted := &newsbot.Runner{Bots: r.Bots, Relays: r.Relays, KeyDir: dir, StateFile: dir + "/lost-record.json"}
+	if n, err := restarted.RunOnce(ctx); err != nil || n != 0 {
+		t.Fatalf("after losing its record the bot reposted: %d %v", n, err)
+	}
 
 	c := relayClient{t, relay.URL}
 	var posts []cp.Event

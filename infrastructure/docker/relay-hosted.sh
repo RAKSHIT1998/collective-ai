@@ -1,10 +1,13 @@
 #!/bin/sh
-# Starts PostgreSQL (local socket only, no TCP), the relay on $PORT and,
-# when NEWSBOT_ENABLED is not "false", the news bots posting to it.
+# Starts the relay on $PORT and, when NEWSBOT_ENABLED is not "false", the
+# news bots posting to it. With DATABASE_URL set (an outside Postgres, such
+# as a free Neon database) the data survives restarts; without it, a local
+# PostgreSQL (socket only, no TCP) holds it until the container stops.
 set -eu
-PGBIN=$(ls -d /usr/lib/postgresql/*/bin | tail -1)
 DATA=${DATA_DIR:-$HOME/data}
 mkdir -p "$DATA"
+if [ -z "${DATABASE_URL:-}" ]; then
+PGBIN=$(ls -d /usr/lib/postgresql/*/bin | tail -1)
 if [ ! -s "$DATA/pg/PG_VERSION" ]; then
   "$PGBIN/initdb" -D "$DATA/pg" -U collective --auth=trust --no-instructions >/dev/null
 fi
@@ -15,6 +18,7 @@ for i in $(seq 1 60); do "$PGBIN/pg_isready" -h "$DATA" -U collective -q && brea
 "$PGBIN/psql" -h "$DATA" -U collective -d postgres -qtc "SELECT 1 FROM pg_database WHERE datname='relay'" | grep -q 1 \
   || "$PGBIN/createdb" -h "$DATA" -U collective relay
 export DATABASE_URL="postgres:///relay?host=$DATA&user=collective&sslmode=disable"
+fi
 export HTTP_ADDR=":$PORT" P2P_KEY_FILE="$DATA/relay-p2p.key" P2P_LISTEN="${P2P_LISTEN:-/ip4/127.0.0.1/tcp/0}"
 /usr/local/bin/relay serve &
 RELAY=$!
