@@ -15,10 +15,17 @@ import (
 var ErrHandleTaken = httpx.E(409, "handle_taken", "that username is taken")
 
 // claimHandle runs inside store before an account event is inserted. It
-// reports replaced=true when the author already has a newer account event
-// (the incoming one is then kept only as a tombstone). Otherwise it retires
+// reports replaced=true when the event is already stored or the author
+// already has a newer account event (the incoming one is then kept only as
+// a tombstone, or dropped as a duplicate). Otherwise it retires
 // the author's older account events and checks the username is free.
 func claimHandle(ctx context.Context, tx pgx.Tx, e cp.Event) (replaced bool, err error) {
+	// The same event again (a retry, or sync bringing it back) changes
+	// nothing; without this check it would retire its own stored copy.
+	var seen bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_events WHERE id=$1)`, e.ID).Scan(&seen); err != nil || seen {
+		return seen, err
+	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_events WHERE kind='account' AND pubkey=$1 AND NOT deleted
 		AND (created_at > $2 OR (created_at = $2 AND id > $3)))`, e.PubKey, e.CreatedAt, e.ID).Scan(&replaced); err != nil || replaced {
 		return replaced, err

@@ -344,7 +344,10 @@ News bot (`cmd/newsbot`): `NEWSBOT_RELAYS` (comma-separated, required),
 `NEWSBOT_DIR` (keys and state, default `.newsbot`), `NEWSBOT_BOTS` (JSON
 file of bots and feeds), `NEWSBOT_INTERVAL` (default `15m`, at least `1m`),
 `NEWSBOT_PER_FEED` (posts per feed per run, default 5), `NEWSBOT_IMAGES=off`
-(text-only posts). A bot with a `handle` in the JSON claims that username
+(text-only posts). Picture addresses come from the feeds' content, so the
+bot refuses ones on loopback, private or link-local networks unless
+`NEWSBOT_IMAGES=local` (for local test feeds). Bots post to every relay
+listed. A bot with a `handle` in the JSON claims that username
 once; its password and recovery code stay in its key file.
 The relay runs on every coordinator. It exchanges events with other relays
 when the p2p layer is on (`P2P_LISTEN`).

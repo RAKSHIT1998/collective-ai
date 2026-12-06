@@ -359,6 +359,9 @@ func TestIndependentRelayFederatesAndServesSocialAPI(t *testing.T) {
 	if code, out := c.do("POST", "/v1/relay/events", stolenJSON, nil); code != 409 || out["error"].(map[string]any)["code"] != "handle_taken" {
 		t.Fatalf("taken username: %d %v", code, out)
 	}
+	if st := c.publish(bobAcc, testPowBits); st != 200 && st != 201 { // the same event again (a retry, or sync bringing it back)
+		t.Fatalf("account again: %d", st)
+	}
 	got := c.get("/v1/relay/accounts/bob_builder")["data"].([]any)
 	if len(got) != 1 || got[0].(map[string]any)["id"] != bobAcc.ID {
 		t.Fatalf("account lookup %v", got)

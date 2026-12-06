@@ -73,6 +73,11 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
   const [busy, setBusy] = useState<string | null>(null);
   const [file, setFile] = useState('');
   const relays = useRef(accountRelays()).current;
+  // One key per sign-up, kept if a try fails: when a relay accepted the
+  // name but another said it was taken, retrying with another name moves
+  // this same key to it, which frees the first name instead of leaving it
+  // held by a key nobody has.
+  const pending = useRef<CommunityIdentity | null>(null);
   const h = normaliseHandle(handle);
 
   useEffect(() => { setErr(null); }, [mode, step]);
@@ -125,7 +130,7 @@ export function AuthCard({ onReady, initial = 'login' }: { onReady: (id: Communi
       <form onSubmit={(e) => {
         e.preventDefault();
         void run('Creating your account…', async () => {
-          const id = newIdentity(random);
+          const id = (pending.current ??= newIdentity(random));
           const c = await claimAccount(relays, id, h, pw, random);
           const social = makeClient(id);
           try { await social.setProfile(name.trim() || h, ''); if (interests.length) await social.setInterests(interests); } catch { /* the profile can be published later */ }

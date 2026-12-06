@@ -125,9 +125,13 @@ type Runner struct {
 	MaxAge    time.Duration
 	PerFeed   int  // most new headlines posted per feed per run
 	NoImages  bool // post text only (saves the bots' storage quota on relays)
-	HTTP      *http.Client
-	Now       func() time.Time
-	Log       func(format string, args ...any)
+	// LocalImages lets feed pictures come from private, loopback and
+	// link-local addresses. Off by default: picture URLs come from the
+	// feeds' content, so they must not reach the bot's own network.
+	LocalImages bool
+	HTTP        *http.Client
+	Now         func() time.Time
+	Log         func(format string, args ...any)
 
 	mu   sync.Mutex
 	seen map[string]int64 // item hash -> unix time posted
@@ -567,41 +571,54 @@ func (r *Runner) fetch(ctx context.Context, u string) ([]Item, error) {
 
 // publish sends ev to every relay with the proof of work each asks for;
 // one acceptance is enough.
+// publish sends the event to every relay (each with its own proof of work)
+// and succeeds when at least one accepts it.
 func (r *Runner) publish(ctx context.Context, ev cp.Event) error {
 	var errs []error
+	ok := 0
 	for _, base := range r.Relays {
-		bits, err := r.powBits(ctx, base)
-		if err != nil {
+		if err := r.publishTo(ctx, base, ev); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		e := ev
-		if bits > 0 {
-			e.Pow = cp.MinePow(e.ID, bits)
-		}
-		body, _ := json.Marshal(e)
-		req, err := http.NewRequestWithContext(ctx, "POST", base+"/v1/relay/events", bytes.NewReader(body))
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-		res, err := r.client().Do(req)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		msg, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
-		res.Body.Close()
-		if res.StatusCode == 200 || res.StatusCode == 201 {
-			return nil
-		}
-		errs = append(errs, fmt.Errorf("%s: HTTP %d %s", base, res.StatusCode, strings.TrimSpace(string(msg))))
+		ok++
 	}
-	if len(errs) == 0 {
+	switch {
+	case ok > 0:
+		if len(errs) > 0 {
+			r.logf("newsbot: %v", errors.Join(errs...))
+		}
+		return nil
+	case len(errs) == 0:
 		return errors.New("no relays configured")
 	}
 	return errors.Join(errs...)
+}
+
+func (r *Runner) publishTo(ctx context.Context, base string, ev cp.Event) error {
+	bits, err := r.powBits(ctx, base)
+	if err != nil {
+		return err
+	}
+	if bits > 0 {
+		ev.Pow = cp.MinePow(ev.ID, bits)
+	}
+	body, _ := json.Marshal(ev)
+	req, err := http.NewRequestWithContext(ctx, "POST", base+"/v1/relay/events", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := r.client().Do(req)
+	if err != nil {
+		return err
+	}
+	msg, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
+	res.Body.Close()
+	if res.StatusCode == 200 || res.StatusCode == 201 {
+		return nil
+	}
+	return fmt.Errorf("%s: HTTP %d %s", base, res.StatusCode, strings.TrimSpace(string(msg)))
 }
 
 func (r *Runner) powBits(ctx context.Context, base string) (int, error) {

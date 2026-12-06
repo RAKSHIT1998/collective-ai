@@ -154,6 +154,12 @@ func TestNewsbotPostsPhotosVideosAndClaimsUsernames(t *testing.T) {
 	(&community.RelayAPI{Svc: svc, Name: "media relay", PowBits: testPowBits}).Mount(mux)
 	relay := httptest.NewServer(httpx.RelayCORS(mux))
 	defer relay.Close()
+	// A second relay that doesn't sync with the first: the bots post to both.
+	svc2 := &community.Service{DB: openSchema(t, ctx, "newsbot_media2")}
+	mux2 := http.NewServeMux()
+	(&community.RelayAPI{Svc: svc2, Name: "second relay", PowBits: testPowBits}).Mount(mux2)
+	relay2 := httptest.NewServer(httpx.RelayCORS(mux2))
+	defer relay2.Close()
 	dir := t.TempDir()
 	r := &newsbot.Runner{
 		Bots: []newsbot.Bot{
@@ -161,7 +167,8 @@ func TestNewsbotPostsPhotosVideosAndClaimsUsernames(t *testing.T) {
 			{ID: "videos", Handle: "newsvideos", Name: "News Videos 🤖", Feeds: []newsbot.Feed{{URL: srv.URL + "/videos", Source: "Test channel", Tags: []string{"video"}}}},
 			{ID: "bad", Handle: "admin", Name: "Reserved", Feeds: nil},
 		},
-		Relays: []string{relay.URL}, KeyDir: dir, StateFile: dir + "/posted.json",
+		Relays: []string{relay.URL, relay2.URL}, KeyDir: dir, StateFile: dir + "/posted.json",
+		LocalImages: true, // the test feed serves its pictures from 127.0.0.1
 	}
 	n, err := r.RunOnce(ctx)
 	if n != 3 || err == nil || !strings.Contains(err.Error(), "not a valid username") {
@@ -211,5 +218,39 @@ func TestNewsbotPostsPhotosVideosAndClaimsUsernames(t *testing.T) {
 	}
 	if got := c.get("/v1/relay/accounts/photooftheday")["data"].([]any); len(got) != 1 || got[0].(map[string]any)["id"] != before {
 		t.Fatal("account republished")
+	}
+	// Everything reached the second relay too, image included.
+	c2 := relayClient{t, relay2.URL}
+	if got := ids(c2.get("/v1/relay/explore")["data"]); len(got) != 3 || !contains(got, aurora.ID) {
+		t.Fatalf("second relay has %v", got)
+	}
+	if _, err := svc2.GetBlob(ctx, cp.ImageRefs(aurora.Content)[0]); err != nil {
+		t.Fatalf("second relay image: %v", err)
+	}
+	if len(c2.get("/v1/relay/accounts/newsvideos")["data"].([]any)) != 1 {
+		t.Fatal("second relay doesn't know @newsvideos")
+	}
+	// A new handle in the config moves the bot to it and frees the old one.
+	r.Bots[1].Handle = "videonews"
+	r.Bots = r.Bots[:2]
+	if _, err := r.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.get("/v1/relay/accounts/videonews")["data"].([]any)) != 1 || len(c.get("/v1/relay/accounts/newsvideos")["data"].([]any)) != 0 {
+		t.Fatal("handle change not applied")
+	}
+	// Without LocalImages, picture addresses on the bot's own network are refused.
+	r = &newsbot.Runner{Relays: []string{relay.URL}, KeyDir: dir, StateFile: dir + "/posted2.json",
+		Bots: []newsbot.Bot{{ID: "photos2", Handle: "localpics", Name: "Pics 🤖", Feeds: []newsbot.Feed{{URL: srv.URL + "/photos", Source: "Pics", Tags: []string{"photography"}}}}}}
+	if n, err := r.RunOnce(ctx); err != nil || n != 2 {
+		t.Fatalf("posted %d, %v", n, err)
+	}
+	var mine []cp.Event
+	b, _ = json.Marshal(c.get("/v1/relay/explore?limit=50")["data"])
+	_ = json.Unmarshal(b, &mine)
+	for _, p := range mine {
+		if p.ID != aurora.ID && strings.HasPrefix(p.Content, "Aurora over the fjord") && len(cp.ImageRefs(p.Content)) != 0 {
+			t.Fatal("picture fetched from a loopback address")
+		}
 	}
 }

@@ -101,8 +101,9 @@ func SealAccount(seed, x25519 []byte, handle, password, recoveryCode string, scr
 	return string(b), err
 }
 
-// ensureAccount gives the bot its username once: if no relay knows an
-// account for its key, it publishes one. A taken name is logged, not fatal.
+// ensureAccount gives the bot its username once: unless a relay already
+// holds this username for its key, it publishes an account event (which
+// also moves the bot to a new name when its handle changes).
 func (r *Runner) ensureAccount(ctx context.Context, b Bot, priv ed25519.PrivateKey, k *keys) error {
 	if b.Handle == "" {
 		return nil
@@ -111,10 +112,16 @@ func (r *Runner) ensureAccount(ctx context.Context, b Bot, priv ed25519.PrivateK
 		return fmt.Errorf("%s: %q is not a valid username", b.ID, b.Handle)
 	}
 	pub := protocol.B64(priv.Public().(ed25519.PublicKey))
+	at := r.now().Unix()
 	for _, base := range r.Relays {
-		if has, err := r.hasAccount(ctx, base, pub); err == nil && has {
+		prev, err := r.currentAccount(ctx, base, pub)
+		if err != nil || prev == nil {
+			continue
+		}
+		if prev.Channel == b.Handle {
 			return nil
 		}
+		at = max(at, prev.CreatedAt+1) // a rename must be newer than the account it replaces
 	}
 	if k.AccountPassword == "" || k.RecoveryCode == "" {
 		pw := make([]byte, 24)
@@ -134,28 +141,34 @@ func (r *Runner) ensureAccount(ctx context.Context, b Bot, priv ed25519.PrivateK
 	if err != nil {
 		return err
 	}
-	if err := r.publish(ctx, cp.Sign(priv, cp.Event{Kind: cp.KindAccount, Channel: b.Handle, CreatedAt: r.now().Unix(), Content: content})); err != nil {
+	if err := r.publish(ctx, cp.Sign(priv, cp.Event{Kind: cp.KindAccount, Channel: b.Handle, CreatedAt: at, Content: content})); err != nil {
 		return fmt.Errorf("%s username @%s: %w", b.ID, b.Handle, err)
 	}
 	r.logf("newsbot: %s is now @%s", b.ID, b.Handle)
 	return nil
 }
 
-func (r *Runner) hasAccount(ctx context.Context, base, pub string) (bool, error) {
+// currentAccount returns the account event a relay holds for the key (nil if none).
+func (r *Runner) currentAccount(ctx context.Context, base, pub string) (*cp.Event, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", base+"/v1/relay/accounts?pubkey="+url.QueryEscape(pub), nil)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	res, err := r.client().Do(req)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer res.Body.Close()
 	var out struct {
-		Data []json.RawMessage `json:"data"`
+		Data []cp.Event `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&out); err != nil {
-		return false, err
+		return nil, err
 	}
-	return len(out.Data) > 0, nil
+	for _, e := range out.Data {
+		if e.Kind == cp.KindAccount && e.PubKey == pub && cp.Validate(e, r.now()) == nil {
+			return &e, nil
+		}
+	}
+	return nil, nil
 }

@@ -178,6 +178,8 @@ export async function isHandleFree(relays: AccountRelays, handle: string, mine?:
 async function publishAccount(relays: AccountRelays, ev: CommunityEvent) {
   const r = await relays.publish(ev);
   const taken = r.failed.find((f) => /taken/i.test(f.error));
+  // Some relays may have accepted it: retry with the same key, so the new
+  // name replaces this one there.
   if (taken) throw new Error('That username was just taken on one of your relays. Pick another.');
 }
 

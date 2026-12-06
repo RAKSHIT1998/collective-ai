@@ -16,10 +16,13 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	cp "github.com/collective-ai/collective/network/community"
@@ -63,7 +66,11 @@ func (r *Runner) fetchImage(ctx context.Context, u string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	res, err := r.client().Do(req)
+	c, err := r.imageClient(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +89,68 @@ func (r *Runner) fetchImage(ctx context.Context, u string) ([]byte, error) {
 		return nil, errors.New("image too large to download")
 	}
 	return ShrinkImage(raw)
+}
+
+var errLocalAddress = errors.New("picture address is on a private network")
+
+// imageClient fetches feed pictures. Unless LocalImages is set, the
+// picture's host must resolve only to public addresses, and the connection
+// itself is refused if it goes anywhere private (so a redirect or a
+// changed DNS answer can't get around the check). An HTTPS proxy from the
+// environment is still used: the operator chose it.
+func (r *Runner) imageClient(ctx context.Context, req *http.Request) (*http.Client, error) {
+	if r.HTTP != nil || r.LocalImages {
+		return r.client(), nil
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", req.URL.Hostname())
+	if err != nil {
+		return nil, err
+	}
+	for _, ip := range ips {
+		if !publicAddr(ip) {
+			return nil, errLocalAddress
+		}
+	}
+	proxy, _ := http.ProxyFromEnvironment(req)
+	d := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		if proxy != nil {
+			return nil // the proxy makes the onward connection
+		}
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			return err
+		}
+		if !publicAddr(ip) {
+			return errLocalAddress
+		}
+		return nil
+	}}
+	return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: d.DialContext, TLSHandshakeTimeout: 10 * time.Second},
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			ips, err := net.DefaultResolver.LookupNetIP(next.Context(), "ip", next.URL.Hostname())
+			if err != nil {
+				return err
+			}
+			for _, ip := range ips {
+				if !publicAddr(ip) {
+					return errLocalAddress
+				}
+			}
+			return nil
+		}}, nil
+}
+
+func publicAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() &&
+		!netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("fc00::/7").Contains(ip)
 }
 
 // ShrinkImage decodes an image and returns it as a JPEG under the relay limit.

@@ -81,7 +81,7 @@ func run() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	r := &newsbot.Runner{Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf, NoImages: os.Getenv("NEWSBOT_IMAGES") == "off"}
+	r := &newsbot.Runner{Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf, NoImages: os.Getenv("NEWSBOT_IMAGES") == "off", LocalImages: os.Getenv("NEWSBOT_IMAGES") == "local"}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
