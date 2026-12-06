@@ -159,6 +159,8 @@ var DefaultBots = []Bot{
 		About: "Automated account: cryptocurrency headlines from public feeds, with a link to each source. Not financial advice.",
 		Feeds: []Feed{
 			{URL: "https://www.coindesk.com/arc/outboundfeeds/rss/", Source: "CoinDesk", Tags: []string{"crypto"}},
+			{URL: "https://cointelegraph.com/rss", Source: "Cointelegraph", Tags: []string{"crypto"}},
+			{URL: "https://decrypt.co/feed", Source: "Decrypt", Tags: []string{"crypto"}},
 		}},
 }
 
