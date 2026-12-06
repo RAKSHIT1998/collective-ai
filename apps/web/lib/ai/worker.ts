@@ -85,6 +85,7 @@ export function tidy(s: string): string {
     .replace(/^<think>[\s\S]*?<\/think>\s*/, '')
     .replace(/^(summary|translation|reply|suggested reply|answer)\s*[:：]\s*/i, '')
     .replace(/^"""\s*|\s*"""$/g, '')
+    .replace(/(\s+#[\p{L}\p{N}_]+)+\s*$/u, '')
     .replace(/^["“”]+|["“”]+$/g, '')
     .trim();
 }
