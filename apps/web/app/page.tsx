@@ -3,9 +3,7 @@
 // right now, what people get, and how it works. Claims here match
 // docs/STATUS.md; every number on the page is read from relays.
 import Link from 'next/link';
-import { useMemo } from 'react';
-import { Globe, GlobeNode } from '@/lib/globe';
-import { LivePanel, Mesh, Nav, REPO, useLive } from '@/lib/fx';
+import { GlobeHero, LivePanel, Nav, REPO, useLive } from '@/lib/fx';
 
 const FOR_YOU = [
   { ico: '◈', t: 'You own your identity', d: 'Your account is a key created on your device. No company can take your name, lock you out or sell your profile.' },
@@ -30,32 +28,6 @@ const ago = (sec: number) => {
   return d < 60 ? 'now' : d < 3600 ? `${Math.floor(d / 60)}m` : d < 86400 ? `${Math.floor(d / 3600)}h` : `${Math.floor(d / 86400)}d`;
 };
 
-function GlobeHero() {
-  const live = useLive();
-  const nodes: GlobeNode[] = useMemo(
-    () => (live?.relays ?? []).filter((r) => r.location).map((r) => ({ lat: r.location!.lat, lon: r.location!.lon, label: r.location!.label ?? r.name })),
-    [live],
-  );
-  const a = live?.activity;
-  const stat = (v: number | undefined, label: string) => (
-    <div className="fx-stat"><b>{v ?? '—'}</b><span>{label}</span></div>
-  );
-  return (
-    <div className="fx-globe-wrap">
-      <Globe nodes={nodes} pulse={a?.public_events_24h ?? 0} />
-      <div className="fx-globe-stats">
-        {stat(live?.relays.length, 'relays online')}
-        {stat(a?.active_people_24h, 'people active today')}
-        {stat(a?.public_events_24h, 'public posts today')}
-        {stat(a?.listings, 'items for sale')}
-      </div>
-      <div className="fx-globe-legend">
-        {nodes.length ? nodes.map((n) => <span key={`${n.lat},${n.lon}`}><i />{n.label}</span>) : <span style={{ color: 'var(--fx-faint)' }}>{live === null ? 'Connecting to relays…' : 'Relays that publish a location appear here'}</span>}
-      </div>
-    </div>
-  );
-}
-
 function LiveTicker() {
   const live = useLive();
   const items = live?.latest ?? [];
@@ -75,8 +47,7 @@ function LiveTicker() {
 
 export default function Landing() {
   return (
-    <div className="fx">
-      <Mesh />
+    <div className="fx ig ig-landing">
       <Nav />
       <main className="fx-layer" style={{ padding: 0, maxWidth: 'none' }}>
         {/* hero */}
@@ -88,11 +59,11 @@ export default function Landing() {
               Collective is a social network, a marketplace, a crypto wallet and an AI network that runs on its people’s devices. Your posts are signed by a key only you hold and carried by relays anyone can run.
             </p>
             <div className="row" style={{ marginTop: 30, gap: 12 }}>
-              <Link href="/community" className="fx-btn">Enter the network →</Link>
-              <a href="#devices" className="fx-btn ghost">Get it on your device</a>
+              <Link href="/community?signup" className="fx-btn">Create your account</Link>
+              <Link href="/community" className="fx-btn ghost">Log in</Link>
             </div>
             <p className="fx-mono" style={{ color: 'var(--fx-faint)', fontSize: 12.5, marginTop: 22 }}>
-              no phone number · your keys, your coins · open source
+              username and password · no email or phone number · nobody can read your keys
             </p>
           </div>
           <GlobeHero />

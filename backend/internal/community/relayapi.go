@@ -63,6 +63,8 @@ func (a *RelayAPI) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/relay/feed", read(a.feed))
 	mux.HandleFunc("GET /v1/relay/explore", read(a.explore))
 	mux.HandleFunc("GET /v1/relay/market", read(a.market))
+	mux.HandleFunc("GET /v1/relay/accounts", read(a.accounts))
+	mux.HandleFunc("GET /v1/relay/accounts/{handle}", read(a.accounts))
 	mux.HandleFunc("GET /v1/relay/tags", read(a.tags))
 	mux.HandleFunc("GET /v1/relay/tags/{tag}", read(a.tagged))
 	mux.HandleFunc("GET /v1/relay/follows/{pubkey}", read(a.follows))
@@ -127,7 +129,7 @@ func (a *RelayAPI) info(w http.ResponseWriter, r *http.Request) error {
 		"pow_bits": a.PowBits, "upload_pow_bits": a.PowBits,
 		"max_blob_bytes": MaxBlobBytes, "blob_quota_bytes": UserBlobQuota,
 		"follows_network_moderation": a.Svc.netPub() != nil,
-		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing},
+		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing, cp.KindAccount},
 		"market_categories":          cp.MarketCategories,
 		"peers":                      peers,
 	})
@@ -269,6 +271,21 @@ func (a *RelayAPI) market(w http.ResponseWriter, r *http.Request) error {
 		return httpx.E(400, "bad_query", "search text is too long")
 	}
 	evs, err := a.Svc.Market(r.Context(), cat, q, int64Query(r, "before"), limit)
+	return data(w, evs, err)
+}
+
+// accounts serves sign-ups by username (/accounts/{handle}) or by key
+// (?pubkey=). The keys inside are encrypted; only the password or the
+// recovery code opens them.
+func (a *RelayAPI) accounts(w http.ResponseWriter, r *http.Request) error {
+	handle, pubkey := r.PathValue("handle"), r.URL.Query().Get("pubkey")
+	switch {
+	case handle != "" && !cp.IsHandle(handle):
+		return httpx.Invalid("handle", "usernames are 3 to 24 lowercase letters, digits or _")
+	case handle == "" && pubkey == "":
+		return httpx.Invalid("pubkey", "give a username or a pubkey")
+	}
+	evs, err := a.Svc.Accounts(r.Context(), handle, pubkey)
 	return data(w, evs, err)
 }
 

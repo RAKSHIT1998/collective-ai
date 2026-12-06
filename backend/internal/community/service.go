@@ -155,6 +155,15 @@ func (s *Service) store(ctx context.Context, e cp.Event, origin string) (bool, e
 				content, deleted = "", true
 			}
 		}
+		if e.Kind == cp.KindAccount && !deleted {
+			replaced, err := claimHandle(ctx, tx, e)
+			if err != nil {
+				return err
+			}
+			if replaced {
+				content, deleted = "", true // the author already has a newer account event
+			}
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO community_events (id, pubkey, kind, channel, recipient, reply_to, content, sig, created_at, origin, deleted)
 			VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
 			e.ID, e.PubKey, e.Kind, e.Channel, e.Recipient, e.ReplyTo, content, e.Sig, e.CreatedAt, origin, deleted)
@@ -179,6 +188,9 @@ func (s *Service) store(ctx context.Context, e cp.Event, origin string) (bool, e
 		}
 		return err
 	})
+	if isUniqueViolation(err) && e.Kind == cp.KindAccount {
+		err = ErrHandleTaken
+	}
 	if err == nil && stored && s.OnEvent != nil {
 		s.OnEvent(e)
 	}
@@ -525,7 +537,7 @@ func (s *Service) ApplyPage(ctx context.Context, page SyncPage, origin string) (
 	for _, e := range page.Events {
 		ok, err := s.Ingest(ctx, e, origin)
 		switch {
-		case errors.Is(err, cp.ErrInvalid):
+		case errors.Is(err, cp.ErrInvalid), errors.Is(err, ErrHandleTaken):
 			rejected++
 		case err != nil:
 			return stored, rejected, err

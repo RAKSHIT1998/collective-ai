@@ -37,6 +37,7 @@ const (
 	KindStory    = "story"    // content: text and/or image tokens; gone 24 h after created_at
 	KindGroupMsg = "gmsg"     // channel: group id; content: JSON {v, epoch, nonce, ciphertext} under the group key
 	KindListing  = "listing"  // channel: market category; content: JSON Listing; removed with a delete
+	KindAccount  = "account"  // channel: username; content: JSON Account (the key, encrypted on device); the newest per author counts
 )
 
 const (
@@ -50,7 +51,59 @@ const (
 const (
 	MaxInterests   = 12
 	MaxListingSize = 4096
+	MaxAccountSize = 2048
+	// MinAccountScryptN is the least scrypt work a password-locked key may
+	// use. Account events are public, so anyone can try to guess the
+	// password offline; relays refuse cheaply locked keys.
+	MinAccountScryptN = 1 << 15
 )
+
+// Account is a username sign-up: the person's keys, encrypted on their
+// device twice, once under a key from their password (scrypt) and once
+// under a key from a random recovery code (HKDF). Relays store and serve
+// it but can't open it.
+type Account struct {
+	V        int         `json:"v"`
+	Password *SealedKeys `json:"password"`
+	Recovery *SealedKeys `json:"recovery"`
+}
+
+// SealedKeys is one encrypted copy of the keys.
+type SealedKeys struct {
+	KDF   string `json:"kdf"`
+	N     int    `json:"N,omitempty"`
+	R     int    `json:"r,omitempty"`
+	P     int    `json:"p,omitempty"`
+	Salt  string `json:"salt"`
+	Nonce string `json:"nonce"`
+	CT    string `json:"ct"`
+}
+
+var handleRe = regexp.MustCompile(`^[a-z0-9_]{3,24}$`)
+
+var reservedHandles = map[string]bool{
+	"admin": true, "administrator": true, "collective": true, "support": true, "help": true, "root": true, "system": true,
+	"moderator": true, "mod": true, "official": true, "security": true, "staff": true, "relay": true, "api": true, "null": true,
+}
+
+// IsHandle reports whether s is a valid, unreserved username.
+func IsHandle(s string) bool { return handleRe.MatchString(s) && !reservedHandles[s] }
+
+func validSealed(k *SealedKeys, password bool) bool {
+	if k == nil {
+		return false
+	}
+	salt, err1 := protocol.FromB64(k.Salt)
+	nonce, err2 := protocol.FromB64(k.Nonce)
+	ct, err3 := protocol.FromB64(k.CT)
+	if err1 != nil || err2 != nil || err3 != nil || len(salt) != 16 || len(nonce) != 24 || len(ct) < 32 || len(ct) > 512 {
+		return false
+	}
+	if password {
+		return k.KDF == "scrypt" && k.N >= MinAccountScryptN && k.N <= 1<<20 && k.N&(k.N-1) == 0 && k.R >= 1 && k.R <= 32 && k.P >= 1 && k.P <= 4
+	}
+	return k.KDF == "hkdf-sha256" && k.N == 0 && k.R == 0 && k.P == 0
+}
 
 var (
 	priceRe    = regexp.MustCompile(`^(0|[1-9][0-9]{0,11})(\.[0-9]{1,9})?$`)
@@ -288,6 +341,14 @@ func Validate(e Event, now time.Time) error {
 		}
 		if p.Wallet != "" && !IsSolanaAddress(p.Wallet) {
 			return invalid("profile wallet")
+		}
+	case KindAccount:
+		if !IsHandle(e.Channel) || e.Recipient != "" || e.ReplyTo != "" || len(e.Content) > MaxAccountSize {
+			return invalid("account fields")
+		}
+		var a Account
+		if err := json.Unmarshal([]byte(e.Content), &a); err != nil || a.V != 1 || !validSealed(a.Password, true) || !validSealed(a.Recovery, false) {
+			return invalid("account content")
 		}
 	case KindListing:
 		if !isCategory(e.Channel) || e.Recipient != "" || e.ReplyTo != "" || len(e.Content) > MaxListingSize {

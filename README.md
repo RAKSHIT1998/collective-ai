@@ -122,9 +122,13 @@ same protocol code as the phone app (`apps/mobile/src/core`): the key is made
 and kept in the browser, and every post is signature-checked there.
 The developer and admin console moved to `/console`.
 
-| Website: live globe of relays | For you (interests + news bots) |
+| Website: live globe of relays | Log in |
 |---|---|
-| ![Landing page](docs/screenshots/web-landing.png) | ![For you](docs/screenshots/web-community-foryou.png) |
+| ![Landing page](docs/screenshots/web-landing.png) | ![Log in](docs/screenshots/web-login.png) |
+
+| Home feed | Profile |
+|---|---|
+| ![Home](docs/screenshots/web-community-home.png) | ![Profile](docs/screenshots/web-profile.png) |
 
 | Market | Wallet (Solana devnet) |
 |---|---|
@@ -136,6 +140,13 @@ The developer and admin console moved to `/console`.
 
 The globe shows relays that publish a location (`RELAY_LOCATION`), never
 people. The stats count public events in the last 24 hours.
+
+**Accounts.** Sign up with a username and password, no email or phone.
+Your keys are encrypted with your password on your device and stored on the
+relays, so you can log in anywhere; nobody can read them or reset the
+password. Sign-up shows a one-time **recovery code**: it is how "forgot
+password" works. Lose both and the account is gone. See
+[docs/community.md](docs/community.md#accounts-log-in-and-forgot-password).
 
 **Market.** Anyone can list something for sale (signed `listing` event,
 up to 4 photos). Buyers message the seller end-to-end encrypted. Relays hold

@@ -1,0 +1,55 @@
+package community
+
+import (
+	"context"
+	"errors"
+
+	"github.com/collective-ai/collective/backend/internal/httpx"
+	cp "github.com/collective-ai/collective/network/community"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// ErrHandleTaken is returned when another key already holds a username on
+// this relay.
+var ErrHandleTaken = httpx.E(409, "handle_taken", "that username is taken")
+
+// claimHandle runs inside store before an account event is inserted. It
+// reports replaced=true when the author already has a newer account event
+// (the incoming one is then kept only as a tombstone). Otherwise it retires
+// the author's older account events and checks the username is free.
+func claimHandle(ctx context.Context, tx pgx.Tx, e cp.Event) (replaced bool, err error) {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_events WHERE kind='account' AND pubkey=$1 AND NOT deleted
+		AND (created_at > $2 OR (created_at = $2 AND id > $3)))`, e.PubKey, e.CreatedAt, e.ID).Scan(&replaced); err != nil || replaced {
+		return replaced, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE community_events SET content='', deleted=true WHERE kind='account' AND pubkey=$1 AND NOT deleted`, e.PubKey); err != nil {
+		return false, err
+	}
+	var taken bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_events WHERE kind='account' AND channel=$1 AND pubkey<>$2 AND NOT deleted)`,
+		e.Channel, e.PubKey).Scan(&taken); err != nil {
+		return false, err
+	}
+	if taken {
+		return false, ErrHandleTaken
+	}
+	return false, nil
+}
+
+// isUniqueViolation reports a lost race for a username.
+func isUniqueViolation(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505"
+}
+
+// Accounts returns the live account event for a username, or the newest
+// one of a key. Clients try to open each one with the password; only the
+// right one decrypts.
+func (s *Service) Accounts(ctx context.Context, handle, pubkey string) ([]cp.Event, error) {
+	if handle != "" {
+		return s.query(ctx, `SELECT `+eventCols+` FROM community_events WHERE kind='account' AND channel=$1 AND NOT deleted LIMIT 5`, handle)
+	}
+	return s.query(ctx, `SELECT `+eventCols+` FROM community_events WHERE kind='account' AND pubkey=$1 AND NOT deleted
+		ORDER BY created_at DESC LIMIT 1`, pubkey)
+}

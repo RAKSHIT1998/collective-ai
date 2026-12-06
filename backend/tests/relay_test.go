@@ -341,6 +341,56 @@ func TestIndependentRelayFederatesAndServesSocialAPI(t *testing.T) {
 		t.Fatal("deleted listing still listed")
 	}
 
+	// Accounts: a username is first come, first served on a relay; the
+	// holder can replace its account (new password) or move to another
+	// name, which frees the old one; accounts federate.
+	acc := func(k ed25519.PrivateKey, handle string, at int64) cp.Event {
+		b := func(l int) string { return protocol.B64(make([]byte, l)) }
+		return cp.Sign(k, cp.Event{Kind: cp.KindAccount, Channel: handle, CreatedAt: at, Content: `{"v":1,"password":{"kdf":"scrypt","N":65536,"r":8,"p":1,"salt":"` +
+			b(16) + `","nonce":"` + b(24) + `","ct":"` + b(80) + `"},"recovery":{"kdf":"hkdf-sha256","salt":"` + b(16) + `","nonce":"` + b(24) + `","ct":"` + b(64) + `"}}`})
+	}
+	bobAcc := acc(bob, "bob_builder", now)
+	if st := c.publish(bobAcc, testPowBits); st != 201 {
+		t.Fatalf("account: %d", st)
+	}
+	stolen := acc(carol, "bob_builder", now)
+	stolen.Pow = cp.MinePow(stolen.ID, testPowBits)
+	stolenJSON, _ := json.Marshal(stolen)
+	if code, out := c.do("POST", "/v1/relay/events", stolenJSON, nil); code != 409 || out["error"].(map[string]any)["code"] != "handle_taken" {
+		t.Fatalf("taken username: %d %v", code, out)
+	}
+	got := c.get("/v1/relay/accounts/bob_builder")["data"].([]any)
+	if len(got) != 1 || got[0].(map[string]any)["id"] != bobAcc.ID {
+		t.Fatalf("account lookup %v", got)
+	}
+	if code, _ := c.do("GET", "/v1/relay/accounts/Bob!", nil, nil); code != 400 {
+		t.Fatalf("bad username lookup: %d", code)
+	}
+	newPass := acc(bob, "bob_builder", now+2)
+	if st := c.publish(newPass, testPowBits); st != 201 {
+		t.Fatalf("password change: %d", st)
+	}
+	got = c.get("/v1/relay/accounts/bob_builder")["data"].([]any)
+	if len(got) != 1 || got[0].(map[string]any)["id"] != newPass.ID {
+		t.Fatalf("after password change %v", got)
+	}
+	if st := c.publish(acc(bob, "bob_builder", now+1), testPowBits); st != 201 { // older, arrives late: kept only as a tombstone
+		t.Fatalf("late older account: %d", st)
+	}
+	if got = c.get("/v1/relay/accounts?pubkey=" + protocol.B64(bob.Public().(ed25519.PublicKey)))["data"].([]any); len(got) != 1 || got[0].(map[string]any)["id"] != newPass.ID {
+		t.Fatalf("by key after late older event %v", got)
+	}
+	eventually(t, "the coordinator relay to receive the account", func() bool { return coord.has(t, newPass.ID) })
+	if st := c.publish(acc(bob, "bob_the_second", now+3), testPowBits); st != 201 {
+		t.Fatalf("rename: %d", st)
+	}
+	if len(c.get("/v1/relay/accounts/bob_builder")["data"].([]any)) != 0 {
+		t.Fatal("old username still held after rename")
+	}
+	if st := c.publish(acc(carol, "bob_builder", now+4), testPowBits); st != 201 {
+		t.Fatalf("freed username: %d", st)
+	}
+
 	// Images: signed, proof of work over the hash, body must match the hash.
 	img := []byte("\xff\xd8\xff an image uploaded to an independent relay")
 	hash := community.BlobHash(img)

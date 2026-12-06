@@ -22,7 +22,7 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha';
 import { b64urlEncode } from './mobileWorker';
 import { b64urlDecode } from './verify';
 
-export type EventKind = 'profile' | 'post' | 'dm' | 'delete' | 'follow' | 'reaction' | 'repost' | 'story' | 'gmsg' | 'listing';
+export type EventKind = 'profile' | 'post' | 'dm' | 'delete' | 'follow' | 'reaction' | 'repost' | 'story' | 'gmsg' | 'listing' | 'account';
 
 export interface CommunityEvent {
   id: string;

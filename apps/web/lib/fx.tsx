@@ -3,7 +3,8 @@
 // bar, and a live readout of the real network (nothing here is invented:
 // it shows what the coordinator and relays report, or that they're offline).
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Globe, GlobeNode } from './globe';
 import { parsePost, parseProfile } from '@core/community';
 import { RelayPool } from '@core/relays';
 import { COORDINATOR } from './api';
@@ -78,7 +79,7 @@ export function Nav({ app }: { app?: boolean }) {
         </> : null}
         <a href={REPO} className="hide-sm" target="_blank" rel="noreferrer">Source</a>
         <Link href="/console" className="hide-sm">Console</Link>
-        {app ? null : <Link href="/community" className="fx-btn small">Enter the network →</Link>}
+        {app ? null : <><Link href="/community">Log in</Link><Link href="/community?signup" className="fx-btn small">Sign up</Link></>}
       </div>
     </nav>
   );
@@ -173,6 +174,33 @@ export function LivePanel() {
         <div className="row2"><span style={{ color: 'var(--fx-faint)' }}>Devices running AI</span><span className="fx-mono">{live?.network?.online_workers ?? '—'}</span></div>
       </div>
       <p style={{ color: 'var(--fx-faint)', fontSize: 12, margin: '12px 0 0' }}>Counted by the relays themselves. Private messages are never counted.</p>
+    </div>
+  );
+}
+
+/** The live globe of relays with today's numbers (landing page and log-in screen). */
+export function GlobeHero() {
+  const live = useLive();
+  const nodes: GlobeNode[] = useMemo(
+    () => (live?.relays ?? []).filter((r) => r.location).map((r) => ({ lat: r.location!.lat, lon: r.location!.lon, label: r.location!.label ?? r.name })),
+    [live],
+  );
+  const a = live?.activity;
+  const stat = (v: number | undefined, label: string) => (
+    <div className="fx-stat"><b>{v ?? '—'}</b><span>{label}</span></div>
+  );
+  return (
+    <div className="fx-globe-wrap">
+      <Globe nodes={nodes} pulse={a?.public_events_24h ?? 0} />
+      <div className="fx-globe-stats">
+        {stat(live?.relays.length, 'relays online')}
+        {stat(a?.active_people_24h, 'people active today')}
+        {stat(a?.public_events_24h, 'public posts today')}
+        {stat(a?.listings, 'items for sale')}
+      </div>
+      <div className="fx-globe-legend">
+        {nodes.length ? nodes.map((n) => <span key={`${n.lat},${n.lon}`}><i />{n.label}</span>) : <span style={{ color: 'var(--fx-faint)' }}>{live === null ? 'Connecting to relays…' : 'Relays that publish a location appear here'}</span>}
+      </div>
     </div>
   );
 }

@@ -25,9 +25,20 @@ export function createIdentity(): CommunityIdentity {
   return id;
 }
 
+/** Keeps a key in this browser (after log-in, sign-up or recovery). */
+export function saveIdentity(id: CommunityIdentity) {
+  localStorage.setItem(ID_KEY, JSON.stringify(id));
+}
+
 export function forgetIdentity() {
   localStorage.removeItem(ID_KEY);
+  localStorage.removeItem(HANDLE_KEY);
 }
+
+const HANDLE_KEY = 'collective.web.community.handle.v1';
+/** The signed-in username, cached for display (the relays hold the truth). */
+export const loadHandle = () => localStorage.getItem(HANDLE_KEY);
+export const saveHandle = (h: string | null) => (h ? localStorage.setItem(HANDLE_KEY, h) : localStorage.removeItem(HANDLE_KEY));
 
 /** A passphrase-encrypted backup of this browser's keys, as a file's text. */
 export const exportBackup = (id: CommunityIdentity, passphrase: string) => makeBackup(id, passphrase, random);
@@ -68,6 +79,9 @@ export function normaliseRelay(input: string): string | null {
 export function relayUrls(): string[] {
   return [...new Set([COORDINATOR, ...loadRelays()])];
 }
+
+/** A relay pool for the account screens, before anyone is signed in. */
+export const accountRelays = () => new RelayPool(() => relayUrls().map((url) => ({ url })));
 
 export function makeClient(id: CommunityIdentity): SocialClient {
   const pool = new RelayPool(() => relayUrls().map((url) => ({ url })));

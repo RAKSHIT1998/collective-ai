@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -182,6 +183,11 @@ func TestSocialKinds(t *testing.T) {
 		{"listing bad price", Event{Kind: KindListing, Channel: "books", Content: `{"title":"x","price":"-1","currency":"USD"}`}, false},
 		{"listing no title", Event{Kind: KindListing, Channel: "books", Content: `{"title":" ","price":"1","currency":"USD"}`}, false},
 		{"listing bad pay", Event{Kind: KindListing, Channel: "books", Content: `{"title":"x","price":"1","currency":"SOL","pay":"OOOO"}`}, false},
+		{"account", Event{Kind: KindAccount, Channel: "nova_42", Content: acct(1<<16, "hkdf-sha256")}, true},
+		{"account reserved name", Event{Kind: KindAccount, Channel: "admin", Content: acct(1<<16, "hkdf-sha256")}, false},
+		{"account bad name", Event{Kind: KindAccount, Channel: "Nova!", Content: acct(1<<16, "hkdf-sha256")}, false},
+		{"account cheap scrypt", Event{Kind: KindAccount, Channel: "nova", Content: acct(1<<12, "hkdf-sha256")}, false},
+		{"account no recovery", Event{Kind: KindAccount, Channel: "nova", Content: acct(1<<16, "")}, false},
 		{"discover bad intent", Event{Kind: KindProfile, Content: `{"name":"Ada","x25519":"` + protocol.B64(make([]byte, 32)) + `","discover":{"intent":"spam"}}`}, false},
 	}
 	for _, c := range cases {
@@ -223,4 +229,14 @@ func TestPowAndAuthVectors(t *testing.T) {
 	if VerifyAuth(pub, sig, "GET", "/v1/relay/other", 1765000000, now, 5*time.Minute) || VerifyAuth(pub, sig, "GET", "/v1/relay/inbox", 1765000000, now.Add(time.Hour), 5*time.Minute) {
 		t.Fatal("auth for another path or an old timestamp accepted")
 	}
+}
+
+// acct builds account content with the given scrypt cost and recovery KDF.
+func acct(n int, recoveryKDF string) string {
+	b := func(l int) string { return protocol.B64(make([]byte, l)) }
+	rec := `null`
+	if recoveryKDF != "" {
+		rec = `{"kdf":"` + recoveryKDF + `","salt":"` + b(16) + `","nonce":"` + b(24) + `","ct":"` + b(80) + `"}`
+	}
+	return `{"v":1,"password":{"kdf":"scrypt","N":` + strconv.Itoa(n) + `,"r":8,"p":1,"salt":"` + b(16) + `","nonce":"` + b(24) + `","ct":"` + b(80) + `"},"recovery":` + rec + `}`
 }

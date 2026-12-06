@@ -1,29 +1,34 @@
 'use client';
 // The web community: the same protocol and client code as the phone app,
-// in the browser. Timeline, explore, stories, Discover, encrypted messages
-// and groups, profiles and relay choice. Everything shown is
+// in the browser. Feed with stories, explore, market, wallet, Discover,
+// encrypted messages and groups, profiles and settings. Everything shown is
 // signature-checked here before it is displayed.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { CommunityIdentity, Discover } from '@core/community';
 import { fingerprint, parsePost } from '@core/community';
+import { accountOf, changePassword, claimAccount, handleProblem, newRecovery, normaliseHandle, passwordProblem } from '@core/account';
 import type { RelayInfo } from '@core/relays';
 import type { Author, Conversation, DiscoverCard, FeedItem, Group, GroupChatMessage, SocialClient, Stats, StoryGroup } from '@core/socialClient';
 import { SocialClient as SC } from '@core/socialClient';
 import {
-  createIdentity, exportBackup, forgetIdentity, importBackup, loadIdentity, loadRelays, makeClient, normaliseRelay, relayUrls, saveRelays,
+  exportBackup, forgetIdentity, loadHandle, loadIdentity, loadRelays, makeClient, normaliseRelay, random, relayUrls, saveHandle, saveRelays,
 } from '@/lib/community';
 import { COORDINATOR } from '@/lib/api';
-import { Mesh, Nav } from '@/lib/fx';
+import { REPO, GlobeHero } from '@/lib/fx';
+import { AuthCard, RecoveryCode, Wordmark } from '@/lib/auth';
+import { Icon, IconName } from '@/lib/icons';
 import { Avatar, Img, Modal, RichText, ago, errText, nameOf, toJpeg, useInterval } from '@/lib/communityUi';
-import { EditInterests, InterestPicker, MarketView, PayRequest, WalletView } from '@/lib/communityViews';
+import { EditInterests, MarketView, PayRequest, WalletView } from '@/lib/communityViews';
 
-type Tab = 'foryou' | 'home' | 'explore' | 'market' | 'wallet' | 'discover' | 'messages' | 'groups' | 'profile' | 'relays';
-const TABS: { k: Tab; ico: string; label: string; sm?: boolean }[] = [
-  { k: 'foryou', ico: '✦', label: 'For you' }, { k: 'home', ico: '⌂', label: 'Following', sm: true }, { k: 'explore', ico: '◎', label: 'Explore' },
-  { k: 'market', ico: '⇄', label: 'Market' }, { k: 'wallet', ico: '⛓', label: 'Wallet' }, { k: 'discover', ico: '♥', label: 'Discover', sm: true },
-  { k: 'messages', ico: '✉', label: 'Messages' }, { k: 'groups', ico: '◈', label: 'Groups', sm: true }, { k: 'profile', ico: '◉', label: 'Profile' },
-  { k: 'relays', ico: '⌬', label: 'Relays', sm: true },
+type Tab = 'home' | 'explore' | 'market' | 'wallet' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
+const NAV: { k: Tab | 'create'; ico: IconName; label: string }[] = [
+  { k: 'home', ico: 'home', label: 'Home' }, { k: 'explore', ico: 'search', label: 'Explore' }, { k: 'market', ico: 'bag', label: 'Market' },
+  { k: 'wallet', ico: 'wallet', label: 'Wallet' }, { k: 'discover', ico: 'flame', label: 'Discover' }, { k: 'messages', ico: 'send', label: 'Messages' },
+  { k: 'groups', ico: 'users', label: 'Groups' }, { k: 'create', ico: 'plus', label: 'Create' }, { k: 'profile', ico: 'user', label: 'Profile' },
 ];
+
+/** Opens the Create dialog (optionally as a reply) and tells feeds to refresh after a post. */
+const CreateCtx = createContext<{ open: (reply?: { id: string; name: string }) => void; version: number }>({ open: () => {}, version: 0 });
 
 // ---------------------------------------------------------------- composer & posts
 
@@ -33,94 +38,106 @@ function Composer({ placeholder, onSend, maxPhotos = 4, compact }: {
   const [text, setText] = useState('');
   const [photos, setPhotos] = useState<{ bytes: Uint8Array; url: string }[]>([]);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const send = async () => {
     if (busy || (!text.trim() && !photos.length)) return;
-    setBusy(true); setStatus('Signing and sending to relays…');
+    setBusy(true);
     try {
       await onSend(text, photos.map((p) => p.bytes));
       setText(''); setPhotos([]);
-    } catch { /* caller reported */ } finally { setBusy(false); setStatus(''); }
+    } catch { /* caller reported */ } finally { setBusy(false); }
   };
   return (
-    <div className="fx-panel" style={{ padding: compact ? 10 : 16 }}>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} rows={compact ? 1 : 3} maxLength={3600}
+    <div className={compact ? 'row' : ''} style={compact ? { flexWrap: 'nowrap', gap: 8, borderTop: '1px solid var(--fx-line)', paddingTop: 10 } : undefined}>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} rows={compact ? 1 : 5} maxLength={3600}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || compact) && !e.shiftKey) { e.preventDefault(); void send(); } }}
-        style={{ resize: 'vertical', border: 0, background: 'transparent', boxShadow: 'none', padding: 4 }} aria-label={placeholder} />
+        style={compact ? { resize: 'none', borderRadius: 22, padding: '10px 16px' } : { resize: 'vertical', border: 0, background: 'transparent', padding: 2, fontSize: 16 }} aria-label={placeholder} />
       {photos.length ? (
-        <div className="row" style={{ gap: 8, marginTop: 8 }}>
+        <div className="row" style={{ gap: 8, margin: '8px 0' }}>
           {photos.map((p, i) => (
             <button key={p.url} onClick={() => setPhotos((x) => x.filter((_, j) => j !== i))} style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer' }} aria-label="Remove photo">
-              <img src={p.url} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 10 }} />
+              <img src={p.url} alt="" style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 6 }} />
             </button>
           ))}
         </div>
       ) : null}
-      <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}>
-        <div className="row">
-          <input ref={file} type="file" accept="image/*" multiple hidden onChange={async (e) => {
-            const fs = [...(e.target.files ?? [])].slice(0, maxPhotos - photos.length);
-            e.target.value = '';
-            try {
-              const got = await Promise.all(fs.map(async (f) => { const bytes = await toJpeg(f); return { bytes, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' })) }; }));
-              setPhotos((p) => [...p, ...got].slice(0, maxPhotos));
-            } catch (x) { alert(errText(x)); }
-          }} />
-          <button className="fx-btn small ghost" onClick={() => file.current?.click()} disabled={photos.length >= maxPhotos} aria-label="Add photos">🖼</button>
-          <span style={{ color: 'var(--fx-faint)', fontSize: 12 }}>{status}</span>
-        </div>
-        <button className="fx-btn small" onClick={send} disabled={busy || (!text.trim() && !photos.length)}>{busy ? 'Sending…' : 'Post'}</button>
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: compact ? 0 : 10, flexWrap: 'nowrap' }}>
+        <input ref={file} type="file" accept="image/*" multiple hidden onChange={async (e) => {
+          const fs = [...(e.target.files ?? [])].slice(0, maxPhotos - photos.length);
+          e.target.value = '';
+          try {
+            const got = await Promise.all(fs.map(async (f) => { const bytes = await toJpeg(f); return { bytes, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' })) }; }));
+            setPhotos((p) => [...p, ...got].slice(0, maxPhotos));
+          } catch (x) { alert(errText(x)); }
+        }} />
+        <button className="ig-icon" onClick={() => file.current?.click()} disabled={photos.length >= maxPhotos} aria-label="Add photos"><Icon name="image" /></button>
+        <button className={compact ? 'ig-link inline' : 'fx-btn small'} onClick={send} disabled={busy || (!text.trim() && !photos.length)}>{busy ? 'Sending…' : compact ? 'Send' : 'Share'}</button>
       </div>
     </div>
   );
 }
 
-function PostCard({ item, stats, social, onPerson, onTag, onReply, onChanged, toast }: {
+function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
   item: FeedItem; stats?: Stats; social: SocialClient; onPerson: (k: string) => void; onTag: (t: string) => void;
-  onReply: (x: { id: string; name: string }) => void; onChanged: () => void; toast: (s: string) => void;
+  onChanged: () => void; toast: (s: string) => void;
 }) {
+  const create = useContext(CreateCtx);
   const shown = item.original ?? item;
   const body = parsePost(shown.event.content);
   const hearts = stats ? Object.values(stats.reactions).reduce((a, b) => a + b, 0) : 0;
+  const [slide, setSlide] = useState(0);
   const act = async (f: () => Promise<unknown>, msg?: string) => {
     try { await f(); if (msg) toast(msg); onChanged(); } catch (e) { toast(errText(e)); }
   };
+  const like = () => act(() => (stats?.my_reaction ? social.remove(stats.my_reaction) : social.like(shown.event.id)));
+  const name = nameOf(shown.author);
+  const reply = () => create.open({ id: shown.event.id, name });
   return (
-    <article className="fx-panel fx-post">
-      {item.original ? <div className="meta" style={{ marginBottom: 8 }}>🔁 {nameOf(item.author)} reposted{item.event.content ? ` · “${item.event.content}”` : ''}</div> : null}
-      <div className="row" style={{ alignItems: 'flex-start', gap: 14, flexWrap: 'nowrap' }}>
-        <button onClick={() => onPerson(shown.author.pubkey)} style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }} aria-label={`Open ${nameOf(shown.author)}`}>
-          <Avatar a={shown.author} />
+    <article className="ig-post">
+      {item.original ? <div className="ig-repost"><Icon name="repost" size={14} /> {nameOf(item.author)} reposted{item.event.content ? ` · “${item.event.content}”` : ''}</div> : null}
+      <div className="ig-head">
+        <button onClick={() => onPerson(shown.author.pubkey)} style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }} aria-label={`Open ${name}`}>
+          <Avatar a={shown.author} size={32} />
         </button>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="meta"><b onClick={() => onPerson(shown.author.pubkey)}>{nameOf(shown.author)}</b>{shown.author.profile?.bot ? <span className="fx-bot" title="Automated account">BOT</span> : null} · <span className="fx-mono">{fingerprint(shown.author.pubkey)}</span> · {ago(shown.event.created_at)}{shown.event.reply_to ? ' · reply' : ''}</div>
-          {body.text ? <RichText text={body.text} onTag={onTag} /> : null}
-          {body.images.length ? (
-            <div className={`fx-imgs ${body.images.length === 1 ? 'one' : ''}`}>
-              {body.images.map((h) => <Img key={h} load={() => social.image(h)} alt="Photo" />)}
-            </div>
-          ) : null}
-          <div className="acts">
-            <button onClick={() => onReply({ id: shown.event.id, name: nameOf(shown.author) })}>💬 {stats?.replies ?? 0}</button>
-            <button className={stats?.my_repost ? 'on' : ''} onClick={() => act(() => (stats?.my_repost ? social.remove(stats.my_repost) : social.repost(shown.event.id)), stats?.my_repost ? 'Repost removed' : 'Reposted to your followers')}>🔁 {stats?.reposts ?? 0}</button>
-            <button className={`heart ${stats?.my_reaction ? 'on' : ''}`} onClick={() => act(() => (stats?.my_reaction ? social.remove(stats.my_reaction) : social.like(shown.event.id)))}>{stats?.my_reaction ? '♥' : '♡'} {hearts}</button>
-            {item.mine && !item.original ? <button onClick={() => { if (confirm('Delete this post from every relay that receives the deletion?')) void act(() => social.remove(item.event.id), 'Deleted'); }}>🗑</button> : null}
-          </div>
+        <div className="who">
+          <b onClick={() => onPerson(shown.author.pubkey)}>{name}</b>
+          {shown.author.profile?.bot ? <span className="fx-bot" title="Automated account">BOT</span> : null}
+          <span> · {ago(shown.event.created_at)}{shown.event.reply_to ? ' · reply' : ''}</span>
         </div>
+        {item.mine && !item.original ? <button className="ig-icon" aria-label="Delete post" onClick={() => { if (confirm('Delete this post from every relay that receives the deletion?')) void act(() => social.remove(item.event.id), 'Deleted'); }}><Icon name="trash" size={20} /></button> : null}
       </div>
+      {!body.images.length && body.text ? <div className="ig-text"><RichText text={body.text} onTag={onTag} /></div> : null}
+      {body.images.length ? (
+        <>
+          <div className="ig-media" onDoubleClick={() => { if (!stats?.my_reaction) void like(); }}
+            onScroll={(e) => setSlide(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
+            {body.images.map((h) => <div key={h}><Img load={() => social.image(h)} alt="Photo" /></div>)}
+          </div>
+          {body.images.length > 1 ? <div className="ig-count">{slide + 1} / {body.images.length}</div> : null}
+        </>
+      ) : null}
+      <div className="ig-acts">
+        <button className={`ig-icon ${stats?.my_reaction ? 'on' : ''}`} onClick={like} aria-label={stats?.my_reaction ? 'Unlike' : 'Like'}><Icon name="heart" fill={!!stats?.my_reaction} /></button>
+        <button className="ig-icon" onClick={reply} aria-label="Reply"><Icon name="comment" /></button>
+        <button className={`ig-icon ${stats?.my_repost ? 'rp' : ''}`} aria-label={stats?.my_repost ? 'Undo repost' : 'Repost'}
+          onClick={() => act(() => (stats?.my_repost ? social.remove(stats.my_repost) : social.repost(shown.event.id)), stats?.my_repost ? 'Repost removed' : 'Reposted to your followers')}><Icon name="repost" /></button>
+        {stats?.reposts ? <span style={{ color: 'var(--fx-faint)', fontSize: 13 }}>{stats.reposts}</span> : null}
+      </div>
+      <div className="ig-likes">{hearts === 1 ? '1 like' : `${hearts} likes`}</div>
+      {body.images.length && body.text ? <div className="ig-cap"><b onClick={() => onPerson(shown.author.pubkey)}>{name}</b><RichText text={body.text} onTag={onTag} /></div> : null}
+      {stats?.replies ? <button className="ig-more" onClick={reply}>{stats.replies === 1 ? 'View 1 reply' : `View all ${stats.replies} replies`}</button> : null}
     </article>
   );
 }
 
-function Feed({ social, load, onPerson, onTag, top, empty, toast, composer = true }: {
+function Feed({ social, load, onPerson, onTag, top, empty, toast }: {
   social: SocialClient; load: () => Promise<FeedItem[]>; onPerson: (k: string) => void; onTag: (t: string) => void;
   top?: React.ReactNode; empty: string; toast: (s: string) => void; composer?: boolean;
 }) {
+  const { version } = useContext(CreateCtx);
   const [items, setItems] = useState<FeedItem[] | null>(null);
   const [stats, setStats] = useState<Map<string, Stats>>(new Map());
   const [err, setErr] = useState<string | null>(null);
-  const [reply, setReply] = useState<{ id: string; name: string } | null>(null);
   const refresh = useCallback(async () => {
     try {
       const got = await load();
@@ -129,25 +146,16 @@ function Feed({ social, load, onPerson, onTag, top, empty, toast, composer = tru
       setErr(null);
     } catch (e) { setErr(errText(e)); }
   }, [load, social]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(); }, [refresh, version]);
   useInterval(refresh, 10000);
   return (
     <div className="fx-feed">
       {top}
-      {composer ? (
-        <>
-          {reply ? <div className="row" style={{ color: 'var(--fx-cyan)', fontSize: 13 }}>Replying to {reply.name} <button className="fx-btn small ghost" onClick={() => setReply(null)}>cancel</button></div> : null}
-          <Composer placeholder={reply ? `Reply to ${reply.name}…` : 'What’s happening? #tags work'} onSend={async (t, p) => {
-            try { await social.post(t, p, reply?.id); setReply(null); toast('Signed and sent to your relays'); await refresh(); } catch (e) { toast(errText(e)); throw e; }
-          }} />
-        </>
-      ) : null}
-      {err ? <div className="fx-panel" style={{ padding: 14, color: 'var(--fx-red)' }}>{err}</div> : null}
-      {items === null ? <div className="fx-panel" style={{ padding: 20, color: 'var(--fx-faint)' }}>Syncing with relays…</div>
-        : items.length === 0 ? <div className="fx-panel" style={{ padding: 28, color: 'var(--fx-muted)', textAlign: 'center' }}>{empty}</div>
+      {err ? <div className="ig-empty" style={{ color: '#ed4956' }}>{err}</div> : null}
+      {items === null ? <div className="ig-empty">Loading from relays…</div>
+        : items.length === 0 ? <div className="ig-empty">{empty}</div>
           : items.map((i) => (
-            <PostCard key={i.event.id} item={i} stats={stats.get((i.original ?? i).event.id)} social={social} onPerson={onPerson} onTag={onTag}
-              onReply={(x) => { setReply(x); window.scrollTo({ top: 0, behavior: 'smooth' }); }} onChanged={refresh} toast={toast} />
+            <PostCard key={i.event.id} item={i} stats={stats.get((i.original ?? i).event.id)} social={social} onPerson={onPerson} onTag={onTag} onChanged={refresh} toast={toast} />
           ))}
     </div>
   );
@@ -164,16 +172,20 @@ function Stories({ social, toast }: { social: SocialClient; toast: (s: string) =
   useInterval(load, 30000);
   const story = open ? open.g.stories[open.i] : null;
   const parts = story ? SC.storyParts(story) : null;
+  const me = social.author(social.me);
   return (
-    <div className="fx-panel fx-stories">
+    <div className="fx-stories">
       <button className="fx-story" onClick={() => setAdding(true)} aria-label="Add a story">
-        <div style={{ width: 58, height: 58, borderRadius: '50%', border: '2px dashed var(--fx-line)', display: 'grid', placeItems: 'center', color: 'var(--fx-cyan)', fontSize: 26 }}>+</div>
+        <div style={{ position: 'relative' }}>
+          <div style={{ padding: 3 }}><Avatar a={me} size={56} /></div>
+          <span style={{ position: 'absolute', right: 0, bottom: 0, width: 20, height: 20, borderRadius: '50%', background: 'var(--ig-blue)', color: '#fff', border: '2px solid #000', display: 'grid', placeItems: 'center', fontSize: 14, fontWeight: 700, lineHeight: 1 }}>+</span>
+        </div>
         Your story
       </button>
-      {groups.map((g) => (
+      {groups.filter((g) => g.author.pubkey !== social.me || g.stories.length).map((g) => (
         <button key={g.author.pubkey} className="fx-story" onClick={() => setOpen({ g, i: 0 })}>
-          <div className="ring"><div style={{ borderRadius: '50%' }}><Avatar a={g.author} size={52} /></div></div>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>{g.author.pubkey === social.me ? 'You' : nameOf(g.author)}</span>
+          <div className="ring"><div style={{ borderRadius: '50%' }}><Avatar a={g.author} size={56} /></div></div>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%', color: 'var(--fx-text)' }}>{g.author.pubkey === social.me ? 'You' : nameOf(g.author)}</span>
         </button>
       ))}
       {open && story && parts ? (
@@ -195,6 +207,22 @@ function Stories({ social, toast }: { social: SocialClient; toast: (s: string) =
       ) : null}
     </div>
   );
+}
+
+function HomeFeed({ social, onPerson, onTag, toast }: { social: SocialClient; onPerson: (k: string) => void; onTag: (t: string) => void; toast: (s: string) => void }) {
+  const [which, setWhich] = useState<'foryou' | 'following'>('foryou');
+  const top = (
+    <>
+      <Stories social={social} toast={toast} />
+      <div className="ig-feedtabs" role="tablist">
+        <button role="tab" aria-selected={which === 'foryou'} className={which === 'foryou' ? 'on' : ''} onClick={() => setWhich('foryou')}>For you</button>
+        <button role="tab" aria-selected={which === 'following'} className={which === 'following' ? 'on' : ''} onClick={() => setWhich('following')}>Following</button>
+      </div>
+    </>
+  );
+  return which === 'foryou'
+    ? <Feed key="foryou" social={social} load={() => social.forYou()} onPerson={onPerson} onTag={onTag} toast={toast} top={top} empty="Nothing for your interests yet. Add interests on your profile, or share something." />
+    : <Feed key="following" social={social} load={() => social.home()} onPerson={onPerson} onTag={onTag} toast={toast} top={top} empty="Your timeline is quiet. Follow people from Explore or Discover." />;
 }
 
 // ---------------------------------------------------------------- explore
@@ -242,16 +270,17 @@ function Explore({ social, onPerson, tag, setTag, toast }: { social: SocialClien
 
 // ---------------------------------------------------------------- profile
 
-function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay }: {
+function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, handle, onSettings }: {
   social: SocialClient; pubkey: string; onTag: (t: string) => void; onMessage: (k: string) => void; toast: (s: string) => void; onPerson: (k: string) => void;
-  onPay: (p: PayRequest) => void;
+  onPay: (p: PayRequest) => void; handle: string | null; onSettings: () => void;
 }) {
   const [editInterests, setEditInterests] = useState(false);
   const me = pubkey === social.me;
   const [author, setAuthor] = useState<Author>({ pubkey, profile: null });
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
   const [following, setFollowing] = useState(false);
-  const [items, setItems] = useState<FeedItem[]>([]);
+  const [items, setItems] = useState<FeedItem[] | null>(null);
+  const [username, setUsername] = useState<string | null>(me ? handle : null);
   const [view, setView] = useState<'grid' | 'posts'>('posts');
   const [edit, setEdit] = useState(false);
   const load = useCallback(async () => {
@@ -259,51 +288,55 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay }: {
     setAuthor(social.author(pubkey));
     setCounts(await social.followers(pubkey).catch(() => null));
     if (!me) setFollowing((await social.myFollowing()).includes(pubkey));
+    if (!me) setUsername((await accountOf(social.pool, pubkey).catch(() => null))?.channel ?? null);
     setItems(await social.postsBy(pubkey).catch(() => []));
   }, [social, pubkey, me]);
   useEffect(() => { void load(); }, [load]);
-  const photos = items.filter((i) => !i.original).flatMap((i) => parsePost(i.event.content).images);
+  const photos = (items ?? []).filter((i) => !i.original).flatMap((i) => parsePost(i.event.content).images);
+  const p = author.profile;
   return (
     <div className="fx-feed">
-      <div className="fx-panel fx-edge" style={{ padding: 24 }}>
-        <div className="row" style={{ gap: 18, flexWrap: 'nowrap' }}>
-          <Avatar a={author} size={84} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-.02em' }}>{nameOf(author)}</div>
-            <div className="fx-mono" style={{ color: 'var(--fx-faint)', fontSize: 12 }}>key {fingerprint(pubkey)}</div>
-            {counts ? <div style={{ color: 'var(--fx-muted)', marginTop: 6 }}><b style={{ color: 'var(--fx-text)' }}>{counts.followers}</b> followers · <b style={{ color: 'var(--fx-text)' }}>{counts.following}</b> following</div> : null}
+      <div className="ig-prof">
+        <div style={{ display: 'grid', placeItems: 'center' }}><div className="ring" style={{ padding: 3, borderRadius: '50%' }}><Avatar a={author} size={140} /></div></div>
+        <div style={{ minWidth: 0 }}>
+          <div className="top">
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{username ? username : nameOf(author)}</span>
+            {p?.bot ? <span className="fx-bot">BOT</span> : null}
+            {me ? <>
+              <button className="fx-btn small ghost" onClick={() => setEdit(true)}>Edit profile</button>
+              <button className="fx-btn small ghost" onClick={() => setEditInterests(true)}>Interests</button>
+              <button className="ig-icon" onClick={onSettings} aria-label="Settings"><Icon name="menu" /></button>
+            </> : <>
+              <button className={`fx-btn small ${following ? 'ghost' : ''}`} onClick={async () => {
+                try { await social.setFollowing(pubkey, !following); setFollowing(!following); toast(following ? 'Unfollowed' : 'Following: their posts are in your timeline'); setCounts(await social.followers(pubkey).catch(() => counts)); } catch (e) { toast(errText(e)); }
+              }}>{following ? 'Following' : 'Follow'}</button>
+              <button className="fx-btn small ghost" onClick={() => onMessage(pubkey)}>Message</button>
+              {p?.wallet ? <button className="fx-btn small ghost" onClick={() => onPay({ to: p.wallet!, note: nameOf(author) })}>Pay</button> : null}
+            </>}
           </div>
-        </div>
-        {author.profile?.about ? <p style={{ color: 'var(--fx-muted)', marginBottom: 0 }}>{author.profile.about}</p> : null}
-        {author.profile?.bot ? <p style={{ color: 'var(--fx-violet)', fontSize: 13 }}>🤖 Automated account: posts are generated by a program, not a person.</p> : null}
-        {author.profile?.interests?.length ? (
-          <div className="fx-interests" style={{ marginTop: 10 }}>{author.profile.interests.map((t) => <button key={t} className="fx-chip" onClick={() => onTag(t)}>#{t}</button>)}</div>
-        ) : null}
-        {author.profile?.wallet ? (
-          <p className="fx-addr" style={{ marginBottom: 0 }}>⛓ {author.profile.wallet.slice(0, 6)}…{author.profile.wallet.slice(-6)}
-            {!me ? <button className="fx-btn small ghost" style={{ marginLeft: 10 }} onClick={() => onPay({ to: author.profile!.wallet!, note: nameOf(author) })}>Pay</button> : null}</p>
-        ) : null}
-        {author.profile?.discover ? <p style={{ color: 'var(--fx-violet)', fontSize: 13 }}>♥ On Discover for {author.profile.discover.intent}{author.profile.discover.area ? ` · ${author.profile.discover.area}` : ''}</p> : null}
-        <div className="row" style={{ marginTop: 16 }}>
-          {me ? <><button className="fx-btn small ghost" onClick={() => setEdit(true)}>Edit profile</button><button className="fx-btn small ghost" onClick={() => setEditInterests(true)}>Interests</button></> : <>
-            <button className={`fx-btn small ${following ? 'ghost' : ''}`} onClick={async () => {
-              try { await social.setFollowing(pubkey, !following); setFollowing(!following); toast(following ? 'Unfollowed' : 'Following: their posts are in your timeline'); setCounts(await social.followers(pubkey).catch(() => counts)); } catch (e) { toast(errText(e)); }
-            }}>{following ? 'Following ✓' : 'Follow'}</button>
-            <button className="fx-btn small ghost" onClick={() => onMessage(pubkey)}>Message 🔒</button>
-          </>}
+          <div className="counts">
+            <span><b>{items?.length ?? '–'}</b> {items?.length === 1 ? 'post' : 'posts'}</span>
+            <span><b>{counts?.followers ?? '–'}</b> {counts?.followers === 1 ? 'follower' : 'followers'}</span>
+            <span><b>{counts?.following ?? '–'}</b> following</span>
+          </div>
+          <div className="name">{nameOf(author)}</div>
+          {p?.about ? <p className="bio">{p.about}</p> : null}
+          {p?.bot ? <p style={{ color: 'var(--fx-muted)', fontSize: 13, margin: '4px 0 0' }}>Automated account: posts come from a program, not a person.</p> : null}
+          {p?.interests?.length ? <div className="row" style={{ gap: 6, marginTop: 8 }}>{p.interests.map((t) => <a key={t} href="#" onClick={(e) => { e.preventDefault(); onTag(t); }}>#{t}</a>)}</div> : null}
+          {p?.discover ? <p style={{ color: 'var(--fx-muted)', fontSize: 13, margin: '6px 0 0' }}>On Discover for {p.discover.intent}{p.discover.area ? ` · ${p.discover.area}` : ''}</p> : null}
+          <div className="fx-mono" style={{ color: 'var(--fx-faint)', marginTop: 8 }} title="Key fingerprint: names aren’t unique, keys are">🔑 {fingerprint(pubkey)}{p?.wallet ? ` · ◎ ${p.wallet.slice(0, 4)}…${p.wallet.slice(-4)}` : ''}</div>
         </div>
       </div>
-      <div className="row">
-        <button className={`fx-chip ${view === 'posts' ? 'on' : ''}`} onClick={() => setView('posts')}>Posts {items.length}</button>
-        <button className={`fx-chip ${view === 'grid' ? 'on' : ''}`} onClick={() => setView('grid')}>Photos {photos.length}</button>
+      <div className="ig-ptabs">
+        <button className={view === 'posts' ? 'on' : ''} onClick={() => setView('posts')}>Posts</button>
+        <button className={view === 'grid' ? 'on' : ''} onClick={() => setView('grid')}>Photos</button>
       </div>
-      {view === 'grid' ? (
-        photos.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
-          {photos.map((h) => <div key={h} className="fx-imgs one" style={{ marginTop: 0 }}><Img load={() => social.image(h)} alt="Photo" /></div>)}
-        </div> : <div className="fx-panel" style={{ padding: 20, color: 'var(--fx-faint)' }}>No photos yet.</div>
+      {items === null ? <div className="ig-empty">Loading…</div> : view === 'grid' ? (
+        photos.length ? <div className="ig-grid">{photos.map((h) => <Img key={h} load={() => social.image(h)} alt="Photo" />)}</div>
+          : <div className="ig-empty"><b>No photos yet</b>{me ? 'Share your first photo with Create.' : ''}</div>
       ) : items.length ? items.map((i) => (
-        <PostCard key={i.event.id} item={i} social={social} onPerson={onPerson} onTag={onTag} onReply={() => {}} onChanged={load} toast={toast} />
-      )) : <div className="fx-panel" style={{ padding: 20, color: 'var(--fx-faint)' }}>No posts yet.</div>}
+        <PostCard key={i.event.id} item={i} social={social} onPerson={onPerson} onTag={onTag} onChanged={load} toast={toast} />
+      )) : <div className="ig-empty"><b>No posts yet</b></div>}
       {editInterests ? <EditInterests social={social} onClose={() => { setEditInterests(false); void load(); }} toast={toast} /> : null}
       {edit ? <EditProfile social={social} onClose={() => { setEdit(false); void load(); }} toast={toast} /> : null}
     </div>
@@ -536,29 +569,82 @@ function NewGroup({ social, onClose, onCreated, toast }: { social: SocialClient;
   );
 }
 
-// ---------------------------------------------------------------- relays & keys
+// ---------------------------------------------------------------- settings: account, relays, key
 
-function Relays({ social, id, onForget, toast }: { social: SocialClient; id: CommunityIdentity; onForget: () => void; toast: (s: string) => void }) {
+function AccountSettings({ social, id, handle, setHandle, toast }: {
+  social: SocialClient; id: CommunityIdentity; handle: string | null; setHandle: (h: string) => void; toast: (s: string) => void;
+}) {
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [name, setName] = useState('');
+  const [code, setCode] = useState<{ code: string; handle: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    void accountOf(social.pool, id.pubkey).then((e) => { if (e?.channel) setHandle(e.channel); }).catch(() => {}).finally(() => setChecked(true));
+  }, [social, id, setHandle]);
+  const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e) { toast(errText(e)); } finally { setBusy(false); } };
+  if (code) return <div className="ig-set" style={{ textAlign: 'center' }}><RecoveryCode code={code.code} handle={code.handle} onDone={() => setCode(null)} doneLabel="Done" /></div>;
+  if (!handle) {
+    const h = normaliseHandle(name);
+    const prob = handleProblem(h) ?? passwordProblem(pw, h) ?? (pw !== pw2 ? 'The passwords don’t match.' : null);
+    return (
+      <div className="ig-set">
+        <h3>Add a username and password</h3>
+        <p>{checked ? 'This key has no username yet. Add one to log in from any device with a password; you’ll get a recovery code for when you forget it.' : 'Checking your relays…'}</p>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Username" autoCapitalize="none" />
+        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Password (10+ characters)" autoComplete="new-password" style={{ marginTop: 8 }} />
+        <input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} placeholder="Confirm password" autoComplete="new-password" style={{ marginTop: 8 }} />
+        {name && prob ? <p style={{ marginTop: 8, color: 'var(--fx-faint)' }}>{prob}</p> : null}
+        <button className="fx-btn" style={{ marginTop: 12 }} disabled={!!prob || busy} onClick={() => run(async () => {
+          const c = await claimAccount(social.pool, id, h, pw, random); setHandle(h); setPw(''); setPw2(''); setCode({ code: c, handle: h });
+        })}>{busy ? 'Encrypting…' : 'Add username'}</button>
+      </div>
+    );
+  }
+  const prob = passwordProblem(pw, handle) ?? (pw !== pw2 ? 'The passwords don’t match.' : null);
+  return (
+    <div className="ig-set">
+      <h3>@{handle}</h3>
+      <p>Your keys are stored on your relays encrypted with your password, and separately with your recovery code. Neither ever leaves this device.</p>
+      <div style={{ fontWeight: 600, margin: '14px 0 6px' }}>Change password</div>
+      <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="New password" autoComplete="new-password" />
+      <input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} placeholder="Confirm new password" autoComplete="new-password" style={{ marginTop: 8 }} />
+      {pw && prob ? <p style={{ marginTop: 8, color: 'var(--fx-faint)' }}>{prob}</p> : null}
+      <button className="fx-btn small" style={{ marginTop: 10 }} disabled={!!prob || busy} onClick={() => run(async () => { await changePassword(social.pool, id, pw, random); setPw(''); setPw2(''); toast('Password changed'); })}>Change password</button>
+      <p style={{ marginTop: 10, fontSize: 12.5, color: 'var(--fx-faint)' }}>If your old password leaked, changing it isn’t enough: someone may have saved the old encrypted copy. Start a new account in that case.</p>
+      <div style={{ fontWeight: 600, margin: '18px 0 6px' }}>Recovery code</div>
+      <p>Lost your recovery code? Make a new one. The old one stops working on relays that receive the update.</p>
+      <button className="fx-btn small ghost" disabled={busy} onClick={() => run(async () => { setCode({ code: await newRecovery(social.pool, id, random), handle }); })}>Make a new recovery code</button>
+    </div>
+  );
+}
+
+function Settings({ social, id, handle, setHandle, onLogout, toast }: {
+  social: SocialClient; id: CommunityIdentity; handle: string | null; setHandle: (h: string) => void; onLogout: () => void; toast: (s: string) => void;
+}) {
   const [infos, setInfos] = useState<Record<string, RelayInfo | 'down'>>({});
   const [extra, setExtra] = useState<string[]>(loadRelays());
   const [url, setUrl] = useState('');
   const [pass, setPass] = useState('');
   useEffect(() => { for (const u of relayUrls()) void social.pool.info(u).then((i) => setInfos((x) => ({ ...x, [u]: i })), () => setInfos((x) => ({ ...x, [u]: 'down' }))); }, [social, extra]);
   return (
-    <div className="fx-feed">
-      <div className="fx-panel" style={{ padding: 20 }}>
-        <div className="fx-kicker">Your relays</div>
-        <p style={{ color: 'var(--fx-muted)', fontSize: 14 }}>Every post goes to all of these and the app merges what they return. If one goes down or drops you, the others still carry you.</p>
+    <div>
+      <h2 style={{ fontSize: 20, margin: '4px 0 18px' }}>Settings</h2>
+      <AccountSettings social={social} id={id} handle={handle} setHandle={setHandle} toast={toast} />
+      <div className="ig-set">
+        <h3>Relays</h3>
+        <p>Every post goes to all of these and the app merges what they return. If one goes down or drops you, the others still carry you.</p>
         {relayUrls().map((u) => {
           const i = infos[u];
           return (
-            <div key={u} className="row" style={{ padding: '10px 0', borderBottom: '1px dashed var(--fx-line)', flexWrap: 'nowrap' }}>
+            <div key={u} className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--fx-line)', flexWrap: 'nowrap' }}>
               <span className={`fx-dot ${i === 'down' ? 'off' : ''}`} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="fx-mono" style={{ fontSize: 13 }}>{u.replace(/^https?:\/\//, '')}</div>
-                <div style={{ color: 'var(--fx-faint)', fontSize: 12 }}>{!i ? 'checking…' : i === 'down' ? 'not reachable' : `${i.name} · ${i.peers.length} peer${i.peers.length === 1 ? "" : "s"} · PoW ${i.pow_bits} bits · ${i.follows_network_moderation ? 'network moderation' : 'own moderation'}`}</div>
+                <div style={{ fontWeight: 600 }}>{u.replace(/^https?:\/\//, '')}</div>
+                <div style={{ color: 'var(--fx-faint)', fontSize: 12 }}>{!i ? 'checking…' : i === 'down' ? 'not reachable' : `${i.name} · ${i.peers.length} peer${i.peers.length === 1 ? '' : 's'} · ${i.follows_network_moderation ? 'network moderation' : 'own moderation'}`}</div>
               </div>
-              {u === COORDINATOR ? <span className="fx-tag built">HOME</span> : <button className="fx-btn small ghost" onClick={() => { const n = extra.filter((x) => x !== u); saveRelays(n); setExtra(n); }}>Remove</button>}
+              {u === COORDINATOR ? <span style={{ color: 'var(--fx-faint)', fontSize: 12 }}>Home</span> : <button className="fx-btn small ghost" onClick={() => { const n = extra.filter((x) => x !== u); saveRelays(n); setExtra(n); }}>Remove</button>}
             </div>
           );
         })}
@@ -572,9 +658,9 @@ function Relays({ social, id, onForget, toast }: { social: SocialClient; id: Com
           <button className="fx-btn small" type="submit">Add</button>
         </form>
       </div>
-      <div className="fx-panel" style={{ padding: 20 }}>
-        <div className="fx-kicker">Your key</div>
-        <p style={{ color: 'var(--fx-muted)', fontSize: 14 }}>Fingerprint <span className="fx-mono" style={{ color: 'var(--fx-text)' }}>{fingerprint(id.pubkey)}</span>. It lives only in this browser. Download an encrypted backup to keep it safe or to use it on your phone.</p>
+      <div className="ig-set">
+        <h3>Key backup file</h3>
+        <p>Your key fingerprint is <span className="fx-mono" style={{ color: 'var(--fx-text)' }}>{fingerprint(id.pubkey)}</span>. Download it as a file encrypted with a passphrase, as a second way back in.</p>
         <div className="row" style={{ flexWrap: 'nowrap' }}>
           <input type="password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="Backup passphrase (12+ characters)" />
           <button className="fx-btn small" disabled={pass.length < 12} onClick={async () => {
@@ -588,51 +674,13 @@ function Relays({ social, id, onForget, toast }: { social: SocialClient; id: Com
             } catch (e) { toast(errText(e)); }
           }}>Download</button>
         </div>
-        <button className="fx-btn small ghost" style={{ marginTop: 14, color: 'var(--fx-red)' }} onClick={() => {
-          if (confirm('Remove this key from this browser? Without a backup you lose this identity and your messages.')) onForget();
-        }}>Sign out of this browser</button>
       </div>
-    </div>
-  );
-}
-
-function Onboard({ onReady }: { onReady: (id: CommunityIdentity, name?: string, interests?: string[]) => void }) {
-  const [name, setName] = useState('');
-  const [interests, setInterests] = useState<string[]>(['news', 'tech']);
-  const [mode, setMode] = useState<'new' | 'import'>('new');
-  const [file, setFile] = useState('');
-  const [pass, setPass] = useState('');
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <div style={{ maxWidth: 620, margin: '50px auto', padding: 20 }}>
-      <div className="fx-panel fx-edge" style={{ padding: 30 }}>
-        <div className="fx-kicker">◈ Enter the network</div>
-        <h1 style={{ fontSize: 38, letterSpacing: '-.03em', margin: '12px 0' }}>Your key is <span className="fx-grad">your account.</span></h1>
-        <p style={{ color: 'var(--fx-muted)' }}>No email, no phone number. A key is created in this browser and signs everything you post. It never leaves this device unless you download an encrypted backup.</p>
-        <div className="row" style={{ margin: '18px 0' }}>
-          <button className={`fx-chip ${mode === 'new' ? 'on' : ''}`} onClick={() => setMode('new')}>Create a key</button>
-          <button className={`fx-chip ${mode === 'import' ? 'on' : ''}`} onClick={() => setMode('import')}>I have a backup</button>
-        </div>
-        {err ? <div style={{ color: 'var(--fx-red)', marginBottom: 10 }}>{err}</div> : null}
-        {mode === 'new' ? <>
-          <label>Display name</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="What should people call you?" />
-          <label>What are you into?</label>
-          <InterestPicker value={interests} onChange={setInterests} />
-          <button className="fx-btn" style={{ marginTop: 18, width: '100%', justifyContent: 'center' }} disabled={!name.trim() || busy}
-            onClick={() => { setBusy(true); onReady(createIdentity(), name.trim(), interests); }}>{busy ? 'Generating key…' : 'Generate my key →'}</button>
-        </> : <>
-          <label>Backup file</label>
-          <input type="file" accept="application/json,.json" onChange={async (e) => setFile(await e.target.files?.[0]?.text() ?? '')} />
-          <label>Passphrase</label>
-          <input type="password" value={pass} onChange={(e) => setPass(e.target.value)} />
-          <button className="fx-btn" style={{ marginTop: 18, width: '100%', justifyContent: 'center' }} disabled={!file || !pass || busy} onClick={async () => {
-            setBusy(true); setErr(null);
-            try { onReady(await importBackup(file, pass)); } catch (x) { setErr(errText(x)); setBusy(false); }
-          }}>{busy ? 'Decrypting…' : 'Restore my key'}</button>
-        </>}
-        <p style={{ color: 'var(--fx-faint)', fontSize: 12, marginTop: 18 }}>Anyone with access to this browser profile can use the key. On a shared computer, download a backup and sign out when you’re done.</p>
+      <div className="ig-set">
+        <h3>Log out</h3>
+        <p>{handle ? `You can log back in with @${handle} and your password, or with your recovery code.` : 'Without a username or a backup file you can’t get this key back. Add a username first.'}</p>
+        <button className="fx-btn small ghost" style={{ color: '#ed4956' }} onClick={() => {
+          if (handle || confirm('This key has no username or saved backup here. Log out and lose it?')) onLogout();
+        }}>Log out of this browser</button>
       </div>
     </div>
   );
@@ -640,91 +688,142 @@ function Onboard({ onReady }: { onReady: (id: CommunityIdentity, name?: string, 
 
 // ---------------------------------------------------------------- page
 
+function SignedOut({ onReady }: { onReady: (id: CommunityIdentity) => void }) {
+  const [initial] = useState<'login' | 'signup'>(() => (typeof window !== 'undefined' && /signup/.test(window.location.search + window.location.hash) ? 'signup' : 'login'));
+  return (
+    <div className="ig-auth-page">
+      <div className="ig-globe"><GlobeHero /></div>
+      <AuthCard onReady={onReady} initial={initial} />
+    </div>
+  );
+}
+
 export default function CommunityPage() {
   const [id, setId] = useState<CommunityIdentity | null | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>('foryou');
+  const [handle, setHandleState] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('home');
   const [pay, setPay] = useState<PayRequest | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [person, setPerson] = useState<string | null>(null);
   const [dmPeer, setDmPeer] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [trending, setTrending] = useState<{ tag: string; posts: number }[]>([]);
-  useEffect(() => { setId(loadIdentity()); }, []);
+  const [creating, setCreating] = useState<{ reply?: { id: string; name: string } } | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => { setId(loadIdentity()); setHandleState(loadHandle()); }, []);
   const social = useMemo(() => (id ? makeClient(id) : null), [id]);
   const toast = useCallback((s: string) => { setToastMsg(s); setTimeout(() => setToastMsg((m) => (m === s ? null : m)), 3500); }, []);
-  useEffect(() => { if (social) void social.trending().then(setTrending).catch(() => {}); }, [social]);
+  const setHandle = useCallback((h: string) => { saveHandle(h); setHandleState(h); }, []);
+  useEffect(() => {
+    if (!social) return;
+    void social.trending().then(setTrending).catch(() => {});
+    void social.loadProfiles([social.me], true).catch(() => {});
+    if (!loadHandle()) void accountOf(social.pool, social.me).then((e) => { if (e?.channel) setHandle(e.channel); }).catch(() => {});
+  }, [social, setHandle]);
+  const ctx = useMemo(() => ({ open: (reply?: { id: string; name: string }) => setCreating({ reply }), version }), [version]);
+
   const go = (t: Tab) => { setTab(t); setPerson(null); if (t !== 'messages') setDmPeer(null); window.scrollTo({ top: 0 }); };
   const openPerson = (k: string) => { setPerson(k); setTab('profile'); window.scrollTo({ top: 0 }); };
   const openTag = (t: string) => { setTag(t); setTab('explore'); setPerson(null); };
   const message = (k: string) => { setDmPeer(k); setTab('messages'); setPerson(null); };
   const payTo = (p: PayRequest) => { setPay(p); setTab('wallet'); setPerson(null); window.scrollTo({ top: 0 }); };
+  const navTo = (k: Tab | 'create') => (k === 'create' ? setCreating({}) : k === 'profile' ? openPerson(social!.me) : go(k));
+  const isOn = (k: Tab | 'create') => k !== 'create' && tab === k && (k !== 'profile' || !person || person === social?.me);
 
-  if (id === undefined) return <div className="fx"><Mesh /></div>;
+  if (id === undefined) return <div className="fx ig" />;
+  if (!id || !social) {
+    return (
+      <div className="fx ig">
+        <SignedOut onReady={(nid) => { setHandleState(loadHandle()); setId(nid); setTab('home'); }} />
+      </div>
+    );
+  }
+  const meAuthor = social.author(social.me);
+  const wide = tab === 'market' || tab === 'settings' || tab === 'profile' || tab === 'wallet';
   return (
-    <div className="fx">
-      <Mesh />
-      <Nav app />
-      <div className="fx-layer">
-        {!id || !social ? <Onboard onReady={async (nid, name, interests) => {
-          if (name) {
-            try {
-              const c = makeClient(nid);
-              await c.setProfile(name, '');
-              if (interests?.length) await c.setInterests(interests);
-            } catch (e) { toast(`Key created; profile not published yet: ${errText(e)}`); }
-          }
-          setId(nid);
-        }} /> : (
-          <div className="fx-app">
-            <aside className="fx-side">
-              {TABS.map((t) => (
-                <button key={t.k} className={`${tab === t.k && (t.k !== 'profile' || !person || person === social.me) ? 'on' : ''} ${t.sm ? 'hide-sm' : ''}`}
-                  onClick={() => (t.k === 'profile' ? openPerson(social.me) : go(t.k))}>
-                  <span style={{ fontSize: 18, width: 22, textAlign: 'center' }}>{t.ico}</span>{t.label}
-                </button>
-              ))}
-            </aside>
-            <main style={{ padding: 0, minWidth: 0 }}>
-              {tab === 'foryou' ? <Feed key="foryou" social={social} load={() => social.forYou()} onPerson={openPerson} onTag={openTag} toast={toast}
-                top={<Stories social={social} toast={toast} />} empty="Nothing for your interests yet. Add interests on your profile, or post something." />
+    <CreateCtx.Provider value={ctx}>
+      <div className="fx ig">
+        <div className="ig-app">
+          <nav className="ig-nav" aria-label="Main">
+            <Wordmark size={26} />
+            <div className="mark" aria-hidden><Icon name="globe" size={26} /></div>
+            {NAV.map((n) => (
+              <button key={n.k} className={isOn(n.k) ? 'on' : ''} onClick={() => navTo(n.k)} aria-label={n.label} aria-current={isOn(n.k) ? 'page' : undefined}>
+                {n.k === 'profile' ? <span style={{ outline: isOn('profile') ? '2px solid var(--fx-text)' : 'none', borderRadius: '50%', display: 'inline-flex' }}><Avatar a={meAuthor} size={24} /></span> : <Icon name={n.ico} fill={isOn(n.k) && n.k === 'home'} />}
+                <span className="lbl">{n.label}</span>
+              </button>
+            ))}
+            <div className="spacer" />
+            <button className={tab === 'settings' ? 'on' : ''} onClick={() => go('settings')} aria-label="Settings"><Icon name="menu" /><span className="lbl">Settings</span></button>
+          </nav>
+
+          <header className="ig-top">
+            <Wordmark size={24} />
+            <button className="ig-icon" onClick={() => go('wallet')} aria-label="Wallet"><Icon name="wallet" /></button>
+            <button className="ig-icon" onClick={() => go('discover')} aria-label="Discover"><Icon name="flame" /></button>
+            <button className="ig-icon" onClick={() => go('messages')} aria-label="Messages"><Icon name="send" /></button>
+          </header>
+
+          <div className="ig-main">
+            <main className={`ig-col ${wide ? '' : 'narrow'}`} style={{ padding: undefined }}>
+              {tab === 'home' ? <HomeFeed social={social} onPerson={openPerson} onTag={openTag} toast={toast} />
                 : tab === 'market' ? <MarketView social={social} onPerson={openPerson} onPay={payTo} toast={toast} />
                 : tab === 'wallet' ? <WalletView social={social} pay={pay} clearPay={() => setPay(null)} toast={toast} />
-                : tab === 'home' ? <Feed key="home" social={social} load={() => social.home()} onPerson={openPerson} onTag={openTag} toast={toast}
-                top={<Stories social={social} toast={toast} />} empty="Your timeline is quiet. Follow people from Explore or Discover, or post something." />
                 : tab === 'explore' ? <Explore social={social} onPerson={openPerson} tag={tag} setTag={setTag} toast={toast} />
-                  : tab === 'discover' ? <DiscoverView social={social} onMessage={message} toast={toast} />
-                    : tab === 'messages' ? <Messages social={social} openPeer={dmPeer} toast={toast} />
-                      : tab === 'groups' ? <Groups social={social} toast={toast} />
-                        : tab === 'profile' ? <Profile key={person ?? social.me} social={social} pubkey={person ?? social.me} onTag={openTag} onMessage={message} toast={toast} onPerson={openPerson} onPay={payTo} />
-                          : <Relays social={social} id={id} toast={toast} onForget={() => { forgetIdentity(); setId(null); }} />}
+                : tab === 'discover' ? <DiscoverView social={social} onMessage={message} toast={toast} />
+                : tab === 'messages' ? <Messages social={social} openPeer={dmPeer} toast={toast} />
+                : tab === 'groups' ? <Groups social={social} toast={toast} />
+                : tab === 'profile' ? <Profile key={person ?? social.me} social={social} pubkey={person ?? social.me} onTag={openTag} onMessage={message} toast={toast} onPerson={openPerson} onPay={payTo} handle={handle} onSettings={() => go('settings')} />
+                : <Settings social={social} id={id} handle={handle} setHandle={setHandle} toast={toast} onLogout={() => { forgetIdentity(); setHandleState(null); setId(null); }} />}
             </main>
-            <aside className="fx-right" style={{ display: 'flex', flexDirection: 'column', gap: 14, position: 'sticky', top: 86, alignSelf: 'start' }}>
-              <div className="fx-panel fx-edge" style={{ padding: 18 }}>
-                <div className="fx-kicker">Signed in as a key</div>
-                <div style={{ fontSize: 20, fontWeight: 800, marginTop: 8 }}>{nameOf(social.author(social.me))}</div>
-                <div className="fx-mono" style={{ color: 'var(--fx-faint)', fontSize: 12 }}>{fingerprint(social.me)}</div>
-                <div style={{ color: 'var(--fx-muted)', fontSize: 13, marginTop: 10 }}>⌬ {relayUrls().length} relay{relayUrls().length === 1 ? '' : 's'} · 🔒 E2E messages</div>
-              </div>
-              <div className="fx-panel" style={{ padding: 18 }}>
-                <div className="fx-kicker" style={{ marginBottom: 10 }}>Trending</div>
-                {trending.length ? trending.slice(0, 8).map((t) => (
-                  <button key={t.tag} onClick={() => openTag(t.tag)} style={{ display: 'flex', justifyContent: 'space-between', width: '100%', background: 'none', border: 0, color: 'var(--fx-text)', padding: '6px 0', cursor: 'pointer', fontSize: 14 }}>
-                    <span>#{t.tag}</span><span style={{ color: 'var(--fx-faint)' }}>{t.posts}</span>
-                  </button>
-                )) : <span style={{ color: 'var(--fx-faint)', fontSize: 13 }}>Nothing trending yet.</span>}
-              </div>
-              {social.author(social.me).profile?.interests?.length ? (
-                <div className="fx-panel" style={{ padding: 18 }}>
-                  <div className="fx-kicker" style={{ marginBottom: 10 }}>Your interests</div>
-                  <div className="fx-interests">{social.author(social.me).profile!.interests!.map((t) => <button key={t} className="fx-chip" onClick={() => openTag(t)}>#{t}</button>)}</div>
+            {tab === 'home' || tab === 'explore' ? (
+              <aside className="ig-right">
+                <div className="ig-me">
+                  <Avatar a={meAuthor} size={44} />
+                  <div style={{ minWidth: 0 }}><b>{handle ?? fingerprint(social.me)}</b><span>{nameOf(meAuthor)}</span></div>
+                  <button className="ig-link inline" style={{ fontSize: 12 }} onClick={() => go('settings')}>Settings</button>
                 </div>
-              ) : null}
-              <div style={{ color: 'var(--fx-faint)', fontSize: 12, padding: '0 6px' }}>Every post you see was signature-checked in this browser. Open source · MIT</div>
-            </aside>
+                <div className="ig-sect"><span>Trending today</span><button className="ig-link inline" style={{ fontSize: 12, color: 'var(--fx-text)' }} onClick={() => go('explore')}>See all</button></div>
+                {trending.length ? trending.slice(0, 7).map((t) => (
+                  <button key={t.tag} className="ig-trend" onClick={() => openTag(t.tag)}>#{t.tag}<span>{t.posts} post{t.posts === 1 ? '' : 's'}</span></button>
+                )) : <span style={{ color: 'var(--fx-faint)' }}>Nothing trending yet.</span>}
+                {meAuthor.profile?.interests?.length ? (
+                  <>
+                    <div className="ig-sect" style={{ marginTop: 22 }}><span>Your interests</span></div>
+                    <div className="row" style={{ gap: 6 }}>{meAuthor.profile.interests.map((t) => <button key={t} className="fx-chip" onClick={() => openTag(t)}>#{t}</button>)}</div>
+                  </>
+                ) : null}
+                <div className="ig-foot">
+                  <a href="/">About</a> · <a href={REPO} target="_blank" rel="noreferrer">Source</a> · <a href="#" onClick={(e) => { e.preventDefault(); go('settings'); }}>Relays</a> · <a href="/console">Console</a><br />
+                  Every post here was signature-checked in this browser.<br />© Collective · open source, MIT
+                </div>
+              </aside>
+            ) : null}
           </div>
-        )}
+
+          <nav className="ig-tabbar" aria-label="Main">
+            {(['home', 'explore', 'create', 'market', 'profile'] as const).map((k) => {
+              const n = NAV.find((x) => x.k === k)!;
+              return (
+                <button key={k} onClick={() => navTo(k)} aria-label={n.label} aria-current={isOn(k) ? 'page' : undefined}>
+                  {k === 'profile' ? <Avatar a={meAuthor} size={26} /> : <Icon name={n.ico} fill={isOn(k) && k === 'home'} size={26} />}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {creating ? (
+          <Modal title={creating.reply ? `Reply to ${creating.reply.name}` : 'Create new post'} onClose={() => setCreating(null)}>
+            <div className="row" style={{ gap: 10, marginBottom: 10 }}><Avatar a={meAuthor} size={32} /><b>{handle ?? nameOf(meAuthor)}</b></div>
+            <Composer placeholder={creating.reply ? 'Write a reply…' : 'Write a caption, add photos. #tags work'} onSend={async (t, p) => {
+              try { await social.post(t, p, creating.reply?.id); setCreating(null); toast('Shared to your relays'); setVersion((v) => v + 1); } catch (e) { toast(errText(e)); throw e; }
+            }} />
+            <p style={{ color: 'var(--fx-faint)', fontSize: 12, margin: '12px 0 0' }}>Posts are public and signed with your key. Only you can delete them.</p>
+          </Modal>
+        ) : null}
+        {toastMsg ? <div className="fx-toast" role="status">{toastMsg}</div> : null}
       </div>
-      {toastMsg ? <div className="fx-panel fx-edge fx-toast" role="status">{toastMsg}</div> : null}
-    </div>
+    </CreateCtx.Provider>
   );
 }

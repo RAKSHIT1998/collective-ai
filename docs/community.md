@@ -62,6 +62,16 @@ An event is one of these kinds:
   `images`, optional `area`, `condition` and `pay` (a Solana address).
   Deleting it marks it sold.
 
+- `account`: a username sign-up. The channel is the username (3–24 of
+  `a-z 0-9 _`, some names reserved); the content is JSON
+  `{v:1, password:{kdf:"scrypt",N,r,p,salt,nonce,ct}, recovery:{kdf:"hkdf-sha256",salt,nonce,ct}}`:
+  the author's keys encrypted on their device (XChaCha20-Poly1305, the
+  username in the associated data) once under a password-derived key and
+  once under a random 160-bit recovery code. Relays refuse scrypt cheaper
+  than N=2^15. A relay keeps one live account per username, first come,
+  first served (409 `handle_taken`); an author's newer account event
+  replaces the older one, and moving to a new name frees the old one.
+
 A profile may also carry `interests` (up to 12 topics, used for the For you
 feed), `bot: true` (automated accounts, shown with a BOT badge) and `wallet`
 (a Solana address people can pay).
@@ -256,6 +266,26 @@ passphrase can't be recovered by anyone.
   can't come back through sync. Removals are audited. Account deletion also
   removes everything the account uploaded to that relay, including DM photo
   ciphertext, and its key backup.
+
+### Accounts, log-in and forgot password
+
+Sign-up makes the keys in the browser or app, then publishes an `account`
+event. Log-in fetches `GET /v1/relay/accounts/{username}` from every relay
+and opens the result with the password on the device. The password and
+the recovery code never leave the device, and no relay or company can
+reset them:
+
+- **Forgot password**: the recovery code (shown once at sign-up, 8 groups
+  of 4 characters) opens the account and sets a new password. The code
+  stays valid until a new one is made in Settings.
+- **Lost both**: the account can't be opened by anyone. A key backup file
+  (Settings) is a third way back in.
+- The encrypted copy is public, so a weak password can be guessed offline;
+  the app requires 10+ characters and refuses common ones, and scrypt costs
+  64 MiB per guess. Changing a password doesn't help if someone already
+  saved the old copy and knows the old password.
+- Two relays can each accept a different key for the same username before
+  they sync. Log-in tries every candidate; only the right password opens one.
 
 ## What relays can and cannot see
 

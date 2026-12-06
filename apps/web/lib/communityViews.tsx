@@ -26,6 +26,11 @@ export function InterestPicker({ value, onChange, max = 12 }: { value: string[];
   const [custom, setCustom] = useState('');
   const toggle = (t: string) => onChange(value.includes(t) ? value.filter((x) => x !== t) : value.length < max ? [...value, t] : value);
   const extra = value.filter((v) => !INTERESTS.includes(v));
+  const add = () => {
+    const t = custom.trim().toLowerCase().replace(/^#/, '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 30);
+    if (t && !value.includes(t) && value.length < max) onChange([...value, t]);
+    setCustom('');
+  };
   return (
     <div>
       <div className="fx-interests">
@@ -33,15 +38,11 @@ export function InterestPicker({ value, onChange, max = 12 }: { value: string[];
           <button key={t} type="button" className={`fx-chip ${value.includes(t) ? 'on' : ''}`} onClick={() => toggle(t)} aria-pressed={value.includes(t)}>#{t}</button>
         ))}
       </div>
-      <form className="row" style={{ marginTop: 10, flexWrap: 'nowrap' }} onSubmit={(e) => {
-        e.preventDefault();
-        const t = custom.trim().toLowerCase().replace(/^#/, '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 30);
-        if (t && !value.includes(t) && value.length < max) onChange([...value, t]);
-        setCustom('');
-      }}>
-        <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Add your own topic" aria-label="Add your own topic" />
-        <button className="fx-btn small ghost" type="submit">Add</button>
-      </form>
+      <div className="row" style={{ marginTop: 10, flexWrap: 'nowrap' }}>
+        <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Add your own topic" aria-label="Add your own topic"
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
+        <button className="fx-btn small ghost" type="button" onClick={add}>Add</button>
+      </div>
       <p style={{ color: 'var(--fx-faint)', fontSize: 12, margin: '8px 0 0' }}>{value.length}/{max} chosen. Interests are public on your profile.</p>
     </div>
   );
