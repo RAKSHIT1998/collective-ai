@@ -1,4 +1,4 @@
-# Status report — 2026-12-05
+# Status report — 2026-12-06
 
 Legend. **Verified**: exercised end to end against real running components
 (real model, real network calls). **Tested**: covered by automated tests that
@@ -85,6 +85,7 @@ What is not verified:
 | News bots (`cmd/newsbot`: RSS/Atom, dedup, bot-marked profiles, PoW, a username per bot, feed photos and video thumbnails) | Tested + verified (local feeds only) | Integration tests with local feeds and a real relay: a 2400×1600 feed picture is stored as a 1080×720 JPEG under the relay limit, a broken picture still posts the text, a YouTube-style entry posts its link, description and thumbnail, each bot claims its username (account event in the app's format, password and recovery code kept only in its 0600 key file; a Go-made account opens in the app tests), a reserved name is refused, posts and usernames reach every listed relay, a handle change in the config moves the bot to the new name, and picture addresses on the bot's own network are refused. Live run: six bots (@worldnews, @technews, @sciencenews, @sportsnews, @photooftheday, @newsvideos) posted 10 `[Test feed]` items with generated, labelled test images to both local relays. Videos are YouTube links that play in a youtube-nocookie embed only when clicked; there is no native video upload. Real feeds (news sites, NASA, Wikimedia Commons, YouTube) are blocked by this environment's network, so no real headlines, photos or videos have been posted and the YouTube channel IDs in the default bots are unchecked |
 | Solana wallet (create, encrypted backup, import, balance, send, test airdrop, history) | Tested offline only | Unit tests: base58 vectors, exact lamport maths, transfer bytes decoded field by field, signature verified, refusals, lock/unlock. NOT cross-checked against `@solana/web3.js` and NOT run against a Solana network (devnet blocked here). Mainnet disabled in code. Not audited: don't put real money in it |
 | Network globe and live stats on `/` (relay locations from `RELAY_LOCATION`, public activity in 24 h) | Verified (browser) | Rendered with WebGL in headless Chromium against the local coordinator; counts come from `/v1/relay/info`. Only relays the site queries appear on the globe |
+| Free public deployment (Render free tier: all-in-one relay image with its own Postgres and the news bots; web app as a static export; nothing paid) | Verified (live) | Web https://collective-web-0qhk.onrender.com, relay https://collective-relay.onrender.com (Singapore). Built and deployed by Render from `main`. Checked from a headless browser on 2026-12-06: homepage reads the live relay, a labelled test account (`livetest_…`) signed up and was stored on the relay, Explore shows real headlines posted by the bots from public feeds. Limits (see `docs/deploy-free.md`): the relay sleeps after 15 idle minutes, takes about a minute to wake, and restarts with an empty database; browsers put back their own account, profile, follows, prekeys and newest 50 posts (keepsake, verified locally against the same image with a wipe), but photos, messages, likes and stories on the relay are lost. No P2P federation and no coordinator/GPU network in this deployment |
 | Files and video, calls, push, simultaneous multi-device keys, forward secrecy, phones relaying | Not started | See `docs/community.md` limitations |
 
 ## Product B — contributor system
@@ -157,6 +158,10 @@ What is not verified:
 | production-check | Tested | Correctly refuses the dev configuration; unit-tested |
 
 ## Known issues
+
+- The free relay keeps no data across restarts (see the community table and
+  `docs/deploy-free.md`). The web app's console and earnings pages have no
+  coordinator to talk to in the free deployment.
 
 - Commit `574e17e` contains a small Redis `dump.rdb` (rate-limit/nonce
   scratch data, no secrets). It is untracked from `763d24f` onward. Nothing

@@ -9,6 +9,8 @@ OpenAI-compatible API on top of the same network.
 > on a physical phone. What works, what is only compiled and what isn't built
 > is listed honestly in **[docs/STATUS.md](docs/STATUS.md)**.
 
+**Try it:** https://collective-web-0qhk.onrender.com (free test deployment: the relay sleeps when idle and loses data on restart; see [docs/deploy-free.md](docs/deploy-free.md)).
+
 ## How it works
 
 ```

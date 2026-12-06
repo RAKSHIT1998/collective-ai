@@ -4,6 +4,13 @@ This is how the public test network runs at no cost. It uses only Render's
 free tier: no card, no paid plan, no paid add-on. The same files work on
 any host that builds a Dockerfile and serves static files.
 
+## Live now
+
+- Web app: https://collective-web-0qhk.onrender.com
+- Relay: https://collective-relay.onrender.com (Singapore)
+
+Both are on Render's free plan and deploy from `main` on every push.
+
 ## What runs where
 
 | Piece | Where | Built from |
@@ -65,7 +72,8 @@ after 30 days.
    instance type **Free**. Environment variables:
    - `NEWSBOT_SEED`: 32 or more random bytes, base64
      (`head -c 32 /dev/urandom | base64`). Secret: keep it in Render only.
-   - `RELAY_NAME`, `RELAY_LOCATION`: shown on the relay's info page.
+   - `RELAY_NAME`: shown on the relay's info page. `RELAY_LOCATION`
+     (optional) is `lat,lon,label`, for example `1.29,103.85,Singapore`.
 3. Render → New → Static Site → the same repository.
    - Build command:
      `cd apps/web && npm ci && STATIC_EXPORT=1 npm run build`
