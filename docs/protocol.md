@@ -51,8 +51,12 @@ serious/critical, free capacity, enough memory for the model (or the model
 already resident), reliability ≥
 0.25. Then tiering (mobile before GPU only when mobile workers exist and
 `SCHEDULER_PREFER_MOBILE`; with `SCHEDULER_MOBILE_ONLY=true` non-phone
-workers are excluded and jobs wait for a phone), then a score: reliability 0.35, measured
-performance 0.30, load 0.20, region 0.10, freshness 0.05. Reliability is
+workers are excluded and jobs wait for a phone), then a score: reliability 0.30, measured
+performance 0.25, load 0.15, fairness 0.15, region 0.10, freshness 0.05. Fairness
+falls as a worker's attempts in the last 10 minutes rise (1/(1+n/2)), so work
+spreads across contributors instead of piling onto the fastest few. A worker
+with fewer than 3 outcomes is in a trial period and is scored as fast and at
+least 0.9 reliable, so new contributors get tried and measured. Reliability is
 Laplace-smoothed: (completed+1)/(completed+failed+expired+2). Assignment uses
 `FOR UPDATE SKIP LOCKED` plus an advisory lock so coordinators can scale out.
 

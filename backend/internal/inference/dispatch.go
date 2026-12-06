@@ -118,7 +118,8 @@ func (s *Service) candidates(ctx context.Context, tx pgx.Tx, modelID, modelSlug 
 	rows, err := tx.Query(ctx, `SELECT w.id, w.kind, w.region, w.hardware, w.thermal_state, w.max_concurrency,
 		(SELECT count(*) FROM inference_jobs j WHERE j.assigned_worker_id=w.id AND j.status IN ('ASSIGNED','ACCEPTED','RUNNING')),
 		w.observed_tps, w.observed_ttft_ms, w.jobs_completed, w.jobs_failed, w.leases_expired,
-		EXTRACT(EPOCH FROM (now() - w.last_heartbeat_at))
+		EXTRACT(EPOCH FROM (now() - w.last_heartbeat_at)),
+		(SELECT count(*) FROM job_attempts a WHERE a.worker_id=w.id AND a.started_at > now() - interval '10 minutes')
 		FROM workers w JOIN worker_models wm ON wm.worker_id=w.id
 		WHERE wm.model_id=$1 AND w.status='active' AND w.accepting AND w.last_heartbeat_at > now() - make_interval(secs => $2)`,
 		modelID, s.Cfg.HeartbeatTTL.Seconds())
@@ -130,7 +131,7 @@ func (s *Service) candidates(ctx context.Context, tx pgx.Tx, modelID, modelSlug 
 		var hw json.RawMessage
 		var age float64
 		err := r.Scan(&c.WorkerID, &c.Kind, &c.Region, &hw, &c.ThermalState, &c.MaxConcurrency, &c.ActiveJobs,
-			&c.ObservedTPS, &c.ObservedTTFTMS, &c.JobsCompleted, &c.JobsFailed, &c.LeasesExpired, &age)
+			&c.ObservedTPS, &c.ObservedTTFTMS, &c.JobsCompleted, &c.JobsFailed, &c.LeasesExpired, &age, &c.RecentJobs)
 		var h protocol.WorkerHardware
 		_ = json.Unmarshal(hw, &h)
 		c.RAMFreeMB = h.RAMFreeMB

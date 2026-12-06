@@ -32,6 +32,9 @@ type Candidate struct {
 	JobsFailed     int64
 	LeasesExpired  int64
 	HeartbeatAge   time.Duration
+	// RecentJobs counts attempts assigned to this worker in the last few
+	// minutes. It feeds the fairness term so work spreads across contributors.
+	RecentJobs int
 }
 
 // Requirement is what a job needs.
@@ -52,10 +55,12 @@ type Weights struct {
 	Load        float64
 	Freshness   float64
 	Region      float64
+	Fairness    float64
 }
 
-// DefaultWeights favour reliability, then speed.
-var DefaultWeights = Weights{Performance: 0.30, Reliability: 0.35, Load: 0.20, Freshness: 0.05, Region: 0.10}
+// DefaultWeights favour reliability, then speed; the fairness term keeps a
+// few fast workers from taking every job so every contributor earns.
+var DefaultWeights = Weights{Performance: 0.25, Reliability: 0.30, Load: 0.15, Freshness: 0.05, Region: 0.10, Fairness: 0.15}
 
 // RejectReason explains why a candidate was excluded (exposed to admins).
 type RejectReason string
@@ -106,13 +111,33 @@ func Reliability(c Candidate) float64 {
 	return float64(c.JobsCompleted+1) / float64(c.JobsCompleted+bad+2)
 }
 
+// ExploreJobs is how many outcomes a worker needs before it is scored on
+// its record alone. Until then it is scored optimistically (full speed,
+// reliability of at least ExploreReliability), so a new contributor is
+// actually tried instead of losing every comparison to workers that already
+// have measurements. A failed trial costs little: the job is retried on
+// another worker, and the eligibility floor still applies.
+const (
+	ExploreJobs        = 3
+	ExploreReliability = 0.9
+)
+
+// Exploring reports whether c is still in its trial period.
+func Exploring(c Candidate) bool {
+	return c.JobsCompleted+c.JobsFailed+c.LeasesExpired < ExploreJobs
+}
+
 // Score computes the weighted score of an eligible candidate in [0, 1].
 func Score(c Candidate, req Requirement, w Weights, heartbeatTTL time.Duration) float64 {
-	// Throughput saturates: 60 tok/s and above scores fully. Unmeasured
-	// workers get a neutral 0.3 so they can be tried.
+	// Throughput saturates: 60 tok/s and above scores fully.
 	perf := 0.3
 	if c.ObservedTPS > 0 {
 		perf = math.Min(c.ObservedTPS/60.0, 1)
+	}
+	rel := Reliability(c)
+	if Exploring(c) {
+		perf = 1
+		rel = math.Max(rel, ExploreReliability)
 	}
 	load := 1 - float64(c.ActiveJobs)/float64(c.MaxConcurrency)
 	fresh := 1 - math.Min(float64(c.HeartbeatAge)/float64(heartbeatTTL), 1)
@@ -120,7 +145,9 @@ func Score(c Candidate, req Requirement, w Weights, heartbeatTTL time.Duration) 
 	if req.Region != "" && req.Region == c.Region {
 		region = 1
 	}
-	return w.Performance*perf + w.Reliability*Reliability(c) + w.Load*load + w.Freshness*fresh + w.Region*region
+	// Fairness halves with every two recent jobs: 1, 0.67, 0.5, 0.4, …
+	fair := 1 / (1 + float64(c.RecentJobs)/2)
+	return w.Performance*perf + w.Reliability*rel + w.Load*load + w.Freshness*fresh + w.Region*region + w.Fairness*fair
 }
 
 // Tier orders worker classes. When the network prefers mobile contributors,

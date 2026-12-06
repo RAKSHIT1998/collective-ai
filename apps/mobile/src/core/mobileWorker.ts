@@ -314,11 +314,20 @@ export class MobileWorker {
       await this.heartbeat(false).catch(() => undefined);
       return;
     }
-    try {
-      await this.client.post(`${base}/accept`, { fencing_token });
-    } catch {
-      return;
+    // Accept is idempotent on the coordinator: retry a lost response (each try
+    // signed afresh) rather than abandoning the job until its lease expires.
+    // A 4xx refusal (lease gone or superseded) is final.
+    let accepted = false;
+    for (let attempt = 0; attempt < 4 && !accepted; attempt++) {
+      try {
+        await this.client.post(`${base}/accept`, { fencing_token });
+        accepted = true;
+      } catch (e) {
+        if (e instanceof WorkerHttpError && e.status < 500) return;
+        await new Promise((r) => setTimeout(r, 200 * 2 ** attempt));
+      }
     }
+    if (!accepted) return;
     this.busy = true;
     this.set({ state: 'working', detail: 'Answering a request' });
     const start = Date.now();

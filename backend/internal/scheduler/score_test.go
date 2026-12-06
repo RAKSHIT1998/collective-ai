@@ -113,3 +113,42 @@ func TestMobileOnlyNetworkAndMeasuredGPUSpeed(t *testing.T) {
 		t.Fatal("job must wait for a phone, not fall back to a server")
 	}
 }
+
+// Equally good workers share the work: the one that just served several
+// jobs yields to an idle peer. A much faster, reliable worker still wins.
+func TestFairnessSpreadsWork(t *testing.T) {
+	busy, idle := base("busy"), base("idle")
+	busy.ObservedTPS, idle.ObservedTPS = 40, 40
+	busy.RecentJobs = 6
+	ranked, _ := Rank([]Candidate{busy, idle}, Requirement{RequiredRAMMB: 100}, DefaultWeights, true, ttl)
+	if ranked[0].WorkerID != "idle" {
+		t.Fatalf("got %s first, want the idle worker", ranked[0].WorkerID)
+	}
+	slow := base("slow")
+	slow.ObservedTPS, slow.JobsCompleted, slow.JobsFailed = 3, 1, 3
+	fast := base("fast")
+	fast.ObservedTPS, fast.JobsCompleted, fast.RecentJobs = 60, 200, 4
+	ranked, _ = Rank([]Candidate{slow, fast}, Requirement{RequiredRAMMB: 100}, DefaultWeights, true, ttl)
+	if ranked[0].WorkerID != "fast" {
+		t.Fatal("fairness overrode a far better worker")
+	}
+}
+
+// A new worker must actually get tried: without a trial period it never has
+// a speed measurement, so it loses every comparison and never earns.
+// (Seen in the fleet simulation: an always-eligible phone got 0 of 30 jobs.)
+func TestNewWorkerGetsTried(t *testing.T) {
+	veteran, newcomer := base("veteran"), base("newcomer")
+	veteran.ObservedTPS, veteran.JobsCompleted, veteran.RecentJobs = 66, 10, 2
+	newcomer.JobsCompleted = 0
+	ranked, _ := Rank([]Candidate{veteran, newcomer}, Requirement{RequiredRAMMB: 100}, DefaultWeights, true, ttl)
+	if ranked[0].WorkerID != "newcomer" {
+		t.Fatalf("got %s first, want the untried worker", ranked[0].WorkerID)
+	}
+	// After its trial it is judged on its record: a slow newcomer loses.
+	newcomer.ObservedTPS, newcomer.JobsCompleted = 5, ExploreJobs
+	ranked, _ = Rank([]Candidate{veteran, newcomer}, Requirement{RequiredRAMMB: 100}, DefaultWeights, true, ttl)
+	if ranked[0].WorkerID != "veteran" {
+		t.Fatal("trial optimism outlived the trial")
+	}
+}

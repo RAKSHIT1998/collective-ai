@@ -147,7 +147,23 @@ func (a *Agent) claim(ctx context.Context, asg protocol.Assignment) (protocol.Le
 		log.Warn("rejected assignment", "reason", ack.Reason)
 		return l, nil, false
 	}
-	if _, err := a.C.Signed(ctx, base+"/accept", ack, nil); err != nil {
+	// Accept is idempotent on the coordinator, so a lost response is retried
+	// (signed afresh each time) instead of abandoning the job to lease expiry.
+	// A refusal (4xx: lease gone or superseded) is final.
+	for try := 0; try < 4; try++ {
+		if _, err = a.C.Signed(ctx, base+"/accept", ack, nil); err == nil {
+			break
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Status < 500 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Duration(200*(1<<try)) * time.Millisecond):
+		}
+	}
+	if err != nil {
 		a.inflight.Delete(l.JobID)
 		log.Warn("accept failed; abandoning", "err", err)
 		return l, nil, false
