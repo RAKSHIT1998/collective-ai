@@ -11,6 +11,8 @@ OpenAI-compatible API on top of the same network.
 
 **Try it:** https://collective-web-0qhk.onrender.com (free test deployment: the relay sleeps when idle and loses data on restart; see [docs/deploy-free.md](docs/deploy-free.md)).
 
+**On-device AI:** translate, summarise and suggest replies under any post, with a small open model that runs in your browser. Posts are never sent to an AI server. See [docs/ai.md](docs/ai.md).
+
 ## How it works
 
 ```

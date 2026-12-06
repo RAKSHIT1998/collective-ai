@@ -466,3 +466,6 @@ html[data-theme="light"] .ig .fx-item .ph { background: #f4f4f4; }
 .ai-err { color: #e5484d; }
 .ai-menu button:disabled { color: var(--fx-faint); cursor: default; background: none; }
 .ai-menu small { font-size: 11px; }
+/* The AI result sits on its own line under the action buttons. */
+.ig-acts { flex-wrap: wrap; }
+.ig-acts .ai-out { flex: 0 0 100%; order: 10; margin: 6px 0 2px; }
