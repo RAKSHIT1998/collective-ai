@@ -27,6 +27,7 @@ export function Shell({ admin, children }: { admin?: boolean; children: (u: User
         <h1>Collective AI</h1>
         <nav>
           <Link href="/developer" className={path === '/developer' ? 'on' : ''}>Developer</Link>
+          <Link href="/earnings" className={path === '/earnings' ? 'on' : ''}>Earnings</Link>
           {isAdmin ? <Link href="/admin" className={path === '/admin' ? 'on' : ''}>Admin</Link> : null}
         </nav>
         <div className="who">{user.email}<br />{user.role}</div>

@@ -82,7 +82,7 @@ What is not verified:
 
 | Feature | Status | Evidence / notes |
 |---|---|---|
-| Coordinator modules: auth, devices, workers, models, scheduler, inference, credits, metering, admin, audit | Tested | 13 integration tests and unit tests pass |
+| Coordinator modules: auth, devices, workers, models, scheduler, inference, credits, metering, admin, audit | Tested | 19 integration tests and unit tests pass |
 | Job lifecycle with leases, fencing, retries, idempotency, expiry, cancel | Tested | Integration tests incl. lease expiry → other worker, stale-worker fencing, retry limit |
 | Capability scheduler (filters, scoring, tiers) | Tested | Unit tests plus an integration test for hot-worker exclusion |
 | Resumable SSE | Verified | Live |
@@ -90,7 +90,7 @@ What is not verified:
 | Peer-to-peer coordinator discovery (libp2p DHT, signed records) | Verified | Live: two coordinators discovered each other; a worker that knew only coordinator A found B over the DHT, failed over when A was killed, and served a request submitted to B. See `docs/p2p.md` |
 | App: multi-coordinator directory + failover | Tested | Unit tests with Go-signed records; not run on a device |
 | Jobs over libp2p streams; NAT traversal across real networks | Not started / untested | Jobs still use HTTPS; relay and hole punching are enabled but untested |
-| Fleet simulation: 8 simulated phones, 2 coordinators, faults injected (`make sim`) | Verified (simulated devices) | 30/30 jobs completed with one coordinator killed mid-run, a phone vanishing, unplugging and flaky Wi-Fi; credits zero-sum. See `docs/simulation.md` |
+| Fleet simulation: 8 simulated phones, 2 coordinators, faults injected (`make sim`) | Verified (simulated devices) | 30/30 jobs completed with one coordinator killed mid-run, a phone vanishing, unplugging and flaky Wi-Fi; credits zero-sum; every eligible phone got work (after the trial-period fix). See `docs/simulation.md` |
 | Multiple coordinators (shared DB/Redis) | Verified | Killing one coordinator mid-run: clients failed over to the other (harness-side; the app has a single URL) |
 | Retry-safe output batches (byte offset) and declines not counted as attempts | Tested | Found by the simulation; integration test |
 | Full decentralisation (no single DB, signer or operator) | Not started | Discovery is now peer-to-peer, but there is still one PostgreSQL, one Redis and one signing key. See `docs/p2p.md` |
@@ -118,6 +118,7 @@ What is not verified:
 | Feature | Status | Notes |
 |---|---|---|
 | Internal credits + metering + pricing per model | Tested | Real accounting, no money |
+| Earnings view (per device, per day, per model) in the app's Contribute tab and the web console | Verified (web), compiled (app) | Integration test checks totals against the ledger and owner isolation; live against the fleet simulation the web page showed 50 credits over 30 jobs, equal to the ledger (`docs/screenshots/web-earnings.png`). The app card typechecks; not run on a phone |
 | Payments, subscriptions, top-ups | Not started | Requires a payment provider account. Spending money and creating paid resources were out of scope by instruction |
 | Ads | Not started | Never inside AI responses (policy, also stated in-app) |
 | Enterprise, compute marketplace, model hosting, partner/financial dashboards | Not started | Deliberately deferred until payments and accounting work, per the brief |
@@ -129,7 +130,7 @@ What is not verified:
 | Makefile (all requested targets) | Verified | Each target run locally; `infra-*` and `compose-*` run via the same compose file on alternate ports |
 | `.env.example` (root, worker, mobile, web) | Implemented | `setup` never overwrites an existing `.env` |
 | Docker Compose | Verified | Postgres, Redis, coordinator and worker brought up and used |
-| CI (`.github/workflows/ci.yml`) | Implemented | actionlint-clean; it has not run on GitHub (nothing was pushed) |
+| CI (`.github/workflows/ci.yml`) | Implemented | actionlint-clean; pushed, but GitHub refuses to start any job: "your account is locked due to a billing issue". The account owner must fix billing in GitHub settings; the same checks pass locally |
 | security-check | Verified | No secrets; govulncheck clean after the Go 1.27.4 + dependency upgrades; npm: 3 moderate advisories in Expo build tooling (minimatch), fixed only by a future Expo release |
 | production-check | Tested | Correctly refuses the dev configuration; unit-tested |
 

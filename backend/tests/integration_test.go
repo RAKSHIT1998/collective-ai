@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -609,5 +610,45 @@ func TestDeclinesDoNotConsumeRetriesAndResendsAreIdempotent(t *testing.T) {
 	}
 	if j["attempts"].(float64) != 5 {
 		t.Fatalf("attempts %v", j["attempts"])
+	}
+}
+
+// A contributor sees what each of their devices earned, by day and model,
+// and the totals match the ledger. Nobody sees another owner's earnings.
+func TestEarningsBreakdown(t *testing.T) {
+	e := setup(t)
+	owner, ownerID := e.user("compute_contribution")
+	alice, _ := e.user("shared_inference")
+	stranger, _ := e.user()
+	w := e.worker(owner, "nominal")
+	var total int64
+	for i := 0; i < 2; i++ {
+		id := e.must(e.call("POST", "/v1/inference/jobs", alice, submitBody(fmt.Sprintf("earn-%d", i), "hi")), 202)["id"].(string)
+		w.run(w.pollUntil(), []string{"hello", " world"}, 3, 2)
+		done := e.waitStatus(alice, id, "COMPLETED")
+		total += int64(done["credits_charged"].(float64)) * 7000 / 10000
+	}
+	got := e.must(e.call("GET", "/v1/credits/earnings?days=7", owner, nil), 200)
+	if int64(got["credits"].(float64)) != total || got["jobs"].(float64) != 2 || total <= 0 {
+		t.Fatalf("earnings %v, want %d credits over 2 jobs", got, total)
+	}
+	var ledger int64
+	e.db.QueryRow(context.Background(), `SELECT COALESCE(sum(l.amount),0) FROM credit_ledger l JOIN credit_accounts a ON a.id=l.account_id
+		WHERE l.kind='earn' AND a.owner_user_id=$1::uuid`, ownerID).Scan(&ledger)
+	if ledger != total {
+		t.Fatalf("ledger earn %d != earnings view %d", ledger, total)
+	}
+	byWorker := got["by_worker"].([]any)
+	if len(byWorker) != 1 || byWorker[0].(map[string]any)["key"] != w.id || byWorker[0].(map[string]any)["jobs"].(float64) != 2 {
+		t.Fatalf("by_worker %v", byWorker)
+	}
+	if len(got["by_day"].([]any)) != 1 || len(got["by_model"].([]any)) != 1 {
+		t.Fatalf("by_day/by_model %v %v", got["by_day"], got["by_model"])
+	}
+	if s := e.must(e.call("GET", "/v1/credits/earnings", stranger, nil), 200); s["jobs"].(float64) != 0 {
+		t.Fatal("another user's earnings leaked")
+	}
+	if r := e.call("GET", "/v1/credits/earnings?days=0", owner, nil); r.Status != 400 {
+		t.Fatalf("days=0 gave %d", r.Status)
 	}
 }

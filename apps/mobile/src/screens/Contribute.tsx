@@ -12,6 +12,7 @@ import { accelerationLabel, gpuReadyQuant } from '../core/acceleration';
 import { acceleration } from '../native/localLlm';
 import { enrollPhone, forgetIdentity, startPhoneWorker, storedIdentity } from '../native/phoneWorker';
 import { installed } from '../native/modelStore';
+import { EarningsCard } from './EarningsCard';
 import { useApp } from '../state/AppState';
 import { Badge, Button, Card, EmptyState, ErrorBanner, SectionTitle, Segmented, ToggleRow } from '../ui/components';
 import { radius, space, type, useTheme } from '../ui/theme';
@@ -31,6 +32,7 @@ export function Contribute() {
   const [token, setToken] = useState<{ token: string; expires_at: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [phoneId, setPhoneId] = useState<WorkerIdentity | null>(null);
   const [limits, setLimits] = useState<ContributionLimits>(defaultLimits);
   const [phoneModel, setPhoneModel] = useState<string | null>(null);
@@ -110,10 +112,12 @@ export function Contribute() {
   return (
     <ScrollView style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{ padding: space.lg, paddingTop: insets.top + space.lg, paddingBottom: space.xxl }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); setRefreshKey((k) => k + 1); await load(); setRefreshing(false); }} />}>
       <Text style={[type.title, { color: c.text }]}>Contribute</Text>
       <Text style={[type.small, { color: c.textMuted, marginTop: 4 }]}>Run the Collective worker on a computer you control. It connects out to the coordinator, never accepts inbound connections, and runs only verified models.</Text>
       {err ? <View style={{ marginTop: space.md }}><ErrorBanner message={err} onRetry={load} /></View> : null}
+
+      <EarningsCard api={app.api} refreshKey={refreshKey} />
 
       <SectionTitle>Your workers</SectionTitle>
       {workers === null ? <Text style={[type.small, { color: c.textMuted }]}>Loading…</Text> : workers.length === 0 ? (

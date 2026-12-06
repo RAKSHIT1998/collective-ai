@@ -31,6 +31,7 @@ re-checked against the database on every request).
 | GET/DELETE /v1/workers[/{id}] | user | Your workers and their measured stats; revoke |
 | /v1/worker/… | worker | Register, heartbeat, poll, accept/reject, events, complete, fail |
 | GET /v1/credits/balance, /ledger, /summary | user | Credits from the append-only ledger |
+| GET /v1/credits/earnings?days=30 | user | What the caller's workers earned (1–365 days): totals and breakdowns by UTC day, by device and by model, from settled jobs |
 | GET/POST /v1/community/keys | user | List / link a community key to your account (proof signed by the key) |
 | POST /v1/community/events | user | Submit a signed event (profile, post, dm, delete); 30 per minute. See [community](../community.md) |
 | GET /v1/community/channels, /channels/{name}/posts | user | Channels; posts newest first (`?before=<unix>`) |

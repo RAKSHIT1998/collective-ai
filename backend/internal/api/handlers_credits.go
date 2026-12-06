@@ -64,6 +64,20 @@ func (s *Server) creditSummary(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// earnings breaks down what the caller's workers earned (?days=30 by default).
+func (s *Server) earnings(w http.ResponseWriter, r *http.Request) error {
+	days, err := httpx.IntQuery(r, "days", 30, 1, 365)
+	if err != nil {
+		return err
+	}
+	e, err := credits.GetEarnings(r.Context(), s.DB, auth.FromContext(r.Context()).UserID, days)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, e)
+	return nil
+}
+
 // ---------------------------------------------------------------- developer
 
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) error {

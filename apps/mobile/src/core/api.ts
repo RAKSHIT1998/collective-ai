@@ -1,6 +1,7 @@
 // Typed client for the Collective AI coordinator. Platform-free: storage and
 // streaming transport are injected so the same code runs on device and in Node.
 
+import type { Earnings } from './earnings';
 import type { CommunityEvent } from './community';
 import type { SignedCoordinatorRecord } from './verify';
 
@@ -284,6 +285,7 @@ export class ApiClient {
   ledger = (cursor?: number) =>
     this.request<{ data: LedgerEntry[]; next_cursor: number | null }>('GET', '/v1/credits/ledger' + (cursor ? `?cursor=${cursor}` : ''));
   creditSummary = () => this.request<Record<string, number>>('GET', '/v1/credits/summary');
+  earnings = (days = 30) => this.request<Earnings>('GET', `/v1/credits/earnings?days=${days}`);
 
   // ---------------------------------------------------------------- devices & contributors
   registerDevice = (d: { public_key: string; platform: string; name: string; app_version: string; capabilities?: object }) =>

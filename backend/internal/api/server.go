@@ -128,6 +128,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/credits/balance", user(s.balance))
 	mux.HandleFunc("GET /v1/credits/ledger", user(s.ledger))
 	mux.HandleFunc("GET /v1/credits/summary", user(s.creditSummary))
+	mux.HandleFunc("GET /v1/credits/earnings", user(s.earnings))
 
 	// Developer platform
 	mux.HandleFunc("GET /v1/developer/api-keys", user(s.listKeys))
