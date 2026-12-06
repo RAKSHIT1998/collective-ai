@@ -112,6 +112,11 @@ make web-dev      # http://localhost:3000
 |---|---|
 | ![Developer portal](docs/screenshots/web-developer.png) | ![Admin overview](docs/screenshots/web-admin-overview.png) |
 
+Contributors see what each device earned on the **Earnings** page (here, the
+fleet simulation's phones):
+
+![Earnings](docs/screenshots/web-earnings.png)
+
 ### Mobile app
 
 llama.rn needs a development build; it doesn't run in Expo Go.
