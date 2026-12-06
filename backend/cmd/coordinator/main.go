@@ -222,7 +222,8 @@ func serve(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) error {
 			return fmt.Errorf("p2p: %w", err)
 		}
 		srv.Directory = dir
-		mesh, err := community.StartMesh(bg, srv.Community, dir, cfg.CommunitySyncInterval)
+		mesh, err := community.StartMesh(bg, srv.Community, community.MeshConfig{
+			Host: dir.Node.Host, Dir: dir, Peers: cfg.RelayPeers, SyncEvery: cfg.CommunitySyncInterval})
 		if err != nil {
 			return fmt.Errorf("community relay: %w", err)
 		}

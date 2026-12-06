@@ -28,9 +28,12 @@ type Publisher interface {
 
 // Service is the relay.
 type Service struct {
-	DB      *pgxpool.Pool
-	NetKey  ed25519.PrivateKey // network signing key, signs purges
-	Mesh    Publisher          // nil when the p2p layer is off
+	DB     *pgxpool.Pool
+	NetKey ed25519.PrivateKey // network signing key, signs purges (coordinators only)
+	// NetPub, on an independent relay, is the network key whose purges it
+	// follows; nil (with no NetKey) means it applies only its own removals.
+	NetPub  ed25519.PublicKey
+	Mesh    Publisher // nil when the p2p layer is off
 	Now     func() time.Time
 	OnEvent func(e cp.Event) // optional: live notifications
 }
@@ -42,14 +45,25 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-func (s *Service) netPub() ed25519.PublicKey { return s.NetKey.Public().(ed25519.PublicKey) }
+// netPub is the network moderation key purges must be signed with, or nil
+// when this relay doesn't follow network moderation.
+func (s *Service) netPub() ed25519.PublicKey {
+	if s.NetPub != nil {
+		return s.NetPub
+	}
+	if s.NetKey != nil {
+		return s.NetKey.Public().(ed25519.PublicKey)
+	}
+	return nil
+}
 
 var (
-	ErrNotBound   = httpx.E(403, "community_key_not_bound", "this community key is not linked to your account on this coordinator")
-	ErrBadBinding = httpx.E(400, "invalid_binding", "the key binding proof is invalid")
-	ErrKeyTaken   = httpx.E(409, "community_key_taken", "this community key is linked to another account")
-	ErrRemoved    = httpx.E(410, "removed", "this content was removed from the network")
-	ErrNotAuthor  = httpx.E(403, "not_author", "you can only delete your own posts")
+	ErrNoModeration = httpx.E(409, "no_moderation_key", "this relay doesn't follow network moderation")
+	ErrNotBound     = httpx.E(403, "community_key_not_bound", "this community key is not linked to your account on this coordinator")
+	ErrBadBinding   = httpx.E(400, "invalid_binding", "the key binding proof is invalid")
+	ErrKeyTaken     = httpx.E(409, "community_key_taken", "this community key is linked to another account")
+	ErrRemoved      = httpx.E(410, "removed", "this content was removed from the network")
+	ErrNotAuthor    = httpx.E(403, "not_author", "you can only delete your own posts")
 )
 
 // BindKey links a community key to an account after checking the proof.
@@ -148,9 +162,17 @@ func (s *Service) store(ctx context.Context, e cp.Event, origin string) (bool, e
 			return err
 		}
 		stored = tag.RowsAffected() == 1
+		if stored && !deleted {
+			if err := indexEvent(ctx, tx, e); err != nil {
+				return err
+			}
+		}
 		if stored && e.Kind == cp.KindDelete {
 			// Only the author's own event is deleted; its text and images are wiped.
 			if err := removePostImages(ctx, tx, `id=$1 AND pubkey=$2`, e.Content, e.PubKey); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM community_hashtags WHERE event_id=$1`, e.Content); err != nil {
 				return err
 			}
 			_, err = tx.Exec(ctx, `UPDATE community_events SET content='', deleted=true WHERE id=$1 AND pubkey=$2 AND kind<>'delete'`, e.Content, e.PubKey)
@@ -167,7 +189,8 @@ func (s *Service) purged(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, id, pubkey string) (bool, error) {
 	var n int
-	err := q.QueryRow(ctx, `SELECT count(*) FROM community_purges WHERE (event_id=$1::text AND $1::text<>'') OR (pubkey=$2::text AND $2::text<>'')`, id, pubkey).Scan(&n)
+	err := q.QueryRow(ctx, `SELECT (SELECT count(*) FROM community_purges WHERE (event_id=$1::text AND $1::text<>'') OR (pubkey=$2::text AND $2::text<>''))
+		+ (SELECT count(*) FROM community_local_blocks WHERE (event_id=$1::text AND $1::text<>'') OR (pubkey=$2::text AND $2::text<>''))`, id, pubkey).Scan(&n)
 	return n > 0, err
 }
 
@@ -190,7 +213,11 @@ func (s *Service) Purge(ctx context.Context, p cp.Purge) error {
 
 // ApplyPurge verifies a network-signed purge and deletes what it names.
 func (s *Service) ApplyPurge(ctx context.Context, sp cp.SignedPurge) (bool, error) {
-	p, err := cp.VerifyPurge(s.netPub(), sp)
+	pub := s.netPub()
+	if pub == nil {
+		return false, ErrNoModeration
+	}
+	p, err := cp.VerifyPurge(pub, sp)
 	if err != nil {
 		return false, err
 	}
@@ -203,26 +230,54 @@ func (s *Service) ApplyPurge(ctx context.Context, sp cp.SignedPurge) (bool, erro
 			return err
 		}
 		applied = true
-		if p.EventID != "" {
-			if err := removePostImages(ctx, tx, `id=$1`, p.EventID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM community_events WHERE id=$1`, p.EventID); err != nil {
-				return err
-			}
-			_, err = tx.Exec(ctx, `UPDATE community_reports SET status='removed' WHERE event_id=$1 AND status='open'`, p.EventID)
-			return err
-		}
-		if err := removePostImages(ctx, tx, `pubkey=$1`, p.PubKey); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM community_events WHERE pubkey=$1`, p.PubKey); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `DELETE FROM community_keys WHERE pubkey=$1`, p.PubKey)
-		return err
+		return removeContent(ctx, tx, p.EventID, p.PubKey)
 	})
 	return applied, err
+}
+
+// removeContent deletes one event, or everything a key published.
+func removeContent(ctx context.Context, tx pgx.Tx, eventID, pubkey string) error {
+	if eventID != "" {
+		if err := removePostImages(ctx, tx, `id=$1`, eventID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM community_events WHERE id=$1`, eventID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE community_reports SET status='removed' WHERE event_id=$1 AND status='open'`, eventID)
+		return err
+	}
+	if err := removePostImages(ctx, tx, `pubkey=$1`, pubkey); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM community_follows WHERE follower=$1 OR followee=$1`, pubkey); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM community_events WHERE pubkey=$1`, pubkey); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM community_keys WHERE pubkey=$1`, pubkey)
+	return err
+}
+
+// RemoveLocal is a relay operator's own removal: it deletes an event (or
+// everything a key published) from this relay and stops it coming back
+// through sync. It is not signed or sent to other relays: each operator
+// decides what their relay carries.
+func (s *Service) RemoveLocal(ctx context.Context, eventID, pubkey, reason string) error {
+	if (eventID == "") == (pubkey == "") {
+		return httpx.Invalid("target", "give exactly one of an event id or a public key")
+	}
+	if eventID != "" && !cp.IsID(eventID) || pubkey != "" && !cp.IsPubKey(pubkey) {
+		return httpx.Invalid("target", "not an event id or public key")
+	}
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO community_local_blocks (event_id, pubkey, reason) VALUES (NULLIF($1,''), NULLIF($2,''), $3)`,
+			eventID, pubkey, reason); err != nil {
+			return err
+		}
+		return removeContent(ctx, tx, eventID, pubkey)
+	})
 }
 
 // PurgeUser removes everything a user published, network-wide (account deletion).
@@ -460,6 +515,9 @@ func (s *Service) Since(ctx context.Context, afterEvent, afterPurge int64, limit
 // skipped (and counted), never stored.
 func (s *Service) ApplyPage(ctx context.Context, page SyncPage, origin string) (stored, rejected int, err error) {
 	for _, sp := range page.Purges {
+		if s.netPub() == nil {
+			break // this relay doesn't follow network moderation
+		}
 		if _, err := s.ApplyPurge(ctx, sp); err != nil {
 			rejected++
 		}

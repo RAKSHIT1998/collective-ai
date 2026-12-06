@@ -11,6 +11,7 @@ import (
 	"github.com/collective-ai/collective/backend/internal/directory"
 	cp "github.com/collective-ai/collective/network/community"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -38,30 +39,44 @@ type syncReq struct {
 	Limit      int   `json:"limit"`
 }
 
-// Mesh connects this relay to the other coordinators' relays: gossip for new
+// Mesh connects this relay to the relays it federates with: gossip for new
 // events, plus periodic pull-sync for anything missed (late joiners,
-// partitions). Only peers that serve a coordinator record signed by the
-// network key may publish or sync.
+// partitions). Trust is per hop: a relay accepts gossip, sync and blob
+// requests only from peers it chose — coordinators with a record signed by
+// the network key (when it runs a directory) and the operator's RELAY_PEERS.
+// Every event is still checked against its author's signature, so a peer can
+// withhold events but cannot forge or alter them.
 type Mesh struct {
 	svc   *Service
-	dir   *directory.Directory
+	cfg   MeshConfig
 	ps    *pubsub.PubSub
 	topic *pubsub.Topic
 	self  peer.ID
 
-	mu      sync.RWMutex
-	allowed map[peer.ID]bool
-	cursors map[peer.ID]syncReq
+	mu        sync.RWMutex
+	allowed   map[peer.ID]bool
+	cursors   map[peer.ID]syncReq
+	lastPrune time.Time
+}
+
+// MeshConfig says where the mesh runs and whom it federates with.
+type MeshConfig struct {
+	Host host.Host
+	// Dir, when set, adds every verified coordinator as a peer.
+	Dir *directory.Directory
+	// Peers are relays the operator chose to federate with.
+	Peers     []peer.AddrInfo
+	SyncEvery time.Duration
 }
 
 // StartMesh joins the gossip topic and starts the sync loop.
-func StartMesh(ctx context.Context, svc *Service, dir *directory.Directory, syncEvery time.Duration) (*Mesh, error) {
-	h := dir.Node.Host
+func StartMesh(ctx context.Context, svc *Service, cfg MeshConfig) (*Mesh, error) {
+	h := cfg.Host
 	ps, err := pubsub.NewGossipSub(ctx, h)
 	if err != nil {
 		return nil, err
 	}
-	m := &Mesh{svc: svc, dir: dir, ps: ps, self: h.ID(), allowed: map[peer.ID]bool{h.ID(): true}, cursors: map[peer.ID]syncReq{}}
+	m := &Mesh{svc: svc, cfg: cfg, ps: ps, self: h.ID(), allowed: map[peer.ID]bool{h.ID(): true}, cursors: map[peer.ID]syncReq{}}
 	if err := ps.RegisterTopicValidator(Topic, m.validate); err != nil {
 		return nil, err
 	}
@@ -77,7 +92,7 @@ func StartMesh(ctx context.Context, svc *Service, dir *directory.Directory, sync
 	m.refreshPeers(ctx)
 	go m.receive(ctx, sub)
 	go func() {
-		t := time.NewTicker(syncEvery)
+		t := time.NewTicker(cfg.SyncEvery)
 		defer t.Stop()
 		for {
 			select {
@@ -86,26 +101,42 @@ func StartMesh(ctx context.Context, svc *Service, dir *directory.Directory, sync
 			case <-t.C:
 				m.refreshPeers(ctx)
 				m.syncAll(ctx)
+				m.maybePrune(ctx)
 			}
 		}
 	}()
 	return m, nil
 }
 
+// maybePrune drops expired stories every few minutes.
+func (m *Mesh) maybePrune(ctx context.Context) {
+	if time.Since(m.lastPrune) < 5*time.Minute {
+		return
+	}
+	m.lastPrune = time.Now()
+	if err := m.svc.PruneStories(ctx); err != nil {
+		slog.Warn("community: pruning stories", "err", err)
+	}
+}
+
 // refreshPeers rebuilds the allow-list from verified coordinator records and
-// connects to those peers so gossip can reach them.
+// the configured peers, and connects to them so gossip can reach them.
 func (m *Mesh) refreshPeers(ctx context.Context) {
-	recs := m.dir.Records(ctx)
 	allowed := map[peer.ID]bool{m.self: true}
-	for _, r := range recs {
-		id, err := peer.Decode(r.Record.PeerID)
-		if err != nil {
-			continue
+	var infos []peer.AddrInfo
+	if m.cfg.Dir != nil {
+		for _, r := range m.cfg.Dir.Records(ctx) {
+			if id, err := peer.Decode(r.Record.PeerID); err == nil {
+				infos = append(infos, peer.AddrInfo{ID: id})
+			}
 		}
-		allowed[id] = true
-		if id != m.self {
+	}
+	infos = append(infos, m.cfg.Peers...)
+	for _, ai := range infos {
+		allowed[ai.ID] = true
+		if ai.ID != m.self && m.cfg.Host.Network().Connectedness(ai.ID) != network.Connected {
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_ = m.dir.Node.Host.Connect(cctx, peer.AddrInfo{ID: id})
+			_ = m.cfg.Host.Connect(cctx, ai)
 			cancel()
 		}
 	}
@@ -135,9 +166,11 @@ func (m *Mesh) Peers() []string {
 
 // validate runs before a gossip message is accepted or forwarded.
 func (m *Mesh) validate(ctx context.Context, from peer.ID, msg *pubsub.Message) pubsub.ValidationResult {
-	if !m.isAllowed(msg.GetFrom()) {
+	// from is the peer that handed us the message (not necessarily its
+	// first publisher): we accept it only from peers we chose.
+	if !m.isAllowed(from) {
 		m.refreshPeers(ctx) // a coordinator that joined since the last refresh
-		if !m.isAllowed(msg.GetFrom()) {
+		if !m.isAllowed(from) {
 			return pubsub.ValidationReject
 		}
 	}
@@ -151,7 +184,11 @@ func (m *Mesh) validate(ctx context.Context, from peer.ID, msg *pubsub.Message) 
 			return pubsub.ValidationReject
 		}
 	case w.T == "purge" && w.Purge != nil:
-		if _, err := cp.VerifyPurge(m.svc.netPub(), *w.Purge); err != nil {
+		pub := m.svc.netPub()
+		if pub == nil {
+			return pubsub.ValidationIgnore // this relay doesn't follow network moderation
+		}
+		if _, err := cp.VerifyPurge(pub, *w.Purge); err != nil {
 			return pubsub.ValidationReject
 		}
 	default:
@@ -279,7 +316,7 @@ func (m *Mesh) SyncFrom(ctx context.Context, id peer.ID) (int, error) {
 func (m *Mesh) fetchPage(ctx context.Context, id peer.ID, req syncReq) (SyncPage, error) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	s, err := m.dir.Node.Host.NewStream(cctx, id, SyncProtocol)
+	s, err := m.cfg.Host.NewStream(cctx, id, SyncProtocol)
 	if err != nil {
 		return SyncPage{}, err
 	}
@@ -338,7 +375,7 @@ func (m *Mesh) FetchBlob(ctx context.Context, hash string) ([]byte, error) {
 func (m *Mesh) fetchBlobFrom(ctx context.Context, id peer.ID, hash string) ([]byte, error) {
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	s, err := m.dir.Node.Host.NewStream(cctx, id, BlobProtocol)
+	s, err := m.cfg.Host.NewStream(cctx, id, BlobProtocol)
 	if err != nil {
 		return nil, err
 	}

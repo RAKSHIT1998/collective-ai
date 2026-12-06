@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 type Config struct {
@@ -48,6 +50,11 @@ type Config struct {
 	P2PListen    []string // libp2p multiaddrs, e.g. /ip4/0.0.0.0/tcp/4001
 	P2PBootstrap []string // other coordinators' multiaddrs including /p2p/<peer id>
 	P2PKeyFile   string   // this node's libp2p identity (not the network signing key)
+	// RelayPeers are independent community relays to federate with
+	// (multiaddrs including /p2p/<peer id>).
+	RelayPeers []peer.AddrInfo
+	// RelayPowBits is the proof of work the open relay API asks of events.
+	RelayPowBits int
 }
 
 func splitList(v string) []string {
@@ -148,6 +155,19 @@ func Load() (*Config, error) {
 	c.P2PListen = splitList(os.Getenv("P2P_LISTEN"))
 	c.P2PBootstrap = splitList(os.Getenv("P2P_BOOTSTRAP"))
 	c.P2PKeyFile = env("P2P_KEY_FILE", ".coordinator-p2p.key")
+	c.RelayPowBits = 16
+	if v := os.Getenv("RELAY_POW_BITS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 28 {
+			errs = append(errs, errors.New("RELAY_POW_BITS must be 0 to 28"))
+		}
+		c.RelayPowBits = n
+	}
+	if rp, err := ParsePeers(os.Getenv("RELAY_PEERS")); err != nil {
+		errs = append(errs, err)
+	} else {
+		c.RelayPeers = rp
+	}
 	if len(c.P2PListen) > 0 && c.PublicURL == "" {
 		errs = append(errs, errors.New("PUBLIC_URL is required when P2P_LISTEN is set (it is what other nodes are told to use)"))
 	}
@@ -219,4 +239,17 @@ func (c *Config) ProductionIssues() []string {
 
 func isLoopbackURL(u string) bool {
 	return strings.Contains(u, "://localhost") || strings.Contains(u, "://127.0.0.1") || strings.Contains(u, "@localhost") || strings.Contains(u, "@127.0.0.1")
+}
+
+// ParsePeers parses a comma-separated list of multiaddrs ending in /p2p/<id>.
+func ParsePeers(list string) ([]peer.AddrInfo, error) {
+	var out []peer.AddrInfo
+	for _, a := range splitList(list) {
+		ai, err := peer.AddrInfoFromString(a)
+		if err != nil {
+			return nil, fmt.Errorf("RELAY_PEERS: %q: %w", a, err)
+		}
+		out = append(out, *ai)
+	}
+	return out, nil
 }

@@ -142,3 +142,73 @@ func TestPostImages(t *testing.T) {
 		}
 	}
 }
+
+func TestSocialKinds(t *testing.T) {
+	now := time.Now()
+	k := seedKey()
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	otherPub := protocol.B64(other.Public().(ed25519.PublicKey))
+	id := strings.Repeat("ab", 32)
+	img := "{{image:" + strings.Repeat("cd", 32) + "}}"
+	gid := "g" + strings.Repeat("0f", 15)
+	env := `{"v":1,"epoch":0,"nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}`
+	cases := []struct {
+		name string
+		e    Event
+		ok   bool
+	}{
+		{"timeline post", Event{Kind: KindPost, Content: "hello #world"}, true},
+		{"follow", Event{Kind: KindFollow, Content: `["` + otherPub + `"]`}, true},
+		{"follow none", Event{Kind: KindFollow, Content: `[]`}, true},
+		{"follow garbage", Event{Kind: KindFollow, Content: `["nope"]`}, false},
+		{"like", Event{Kind: KindReaction, ReplyTo: id, Content: "❤️"}, true},
+		{"like text", Event{Kind: KindReaction, ReplyTo: id, Content: "nice post"}, false},
+		{"like no target", Event{Kind: KindReaction, Content: "❤️"}, false},
+		{"repost", Event{Kind: KindRepost, ReplyTo: id}, true},
+		{"quote", Event{Kind: KindRepost, ReplyTo: id, Content: "so true"}, true},
+		{"story photo", Event{Kind: KindStory, Content: img}, true},
+		{"story text", Event{Kind: KindStory, Content: "good morning"}, true},
+		{"story two photos", Event{Kind: KindStory, Content: img + img}, false},
+		{"story empty", Event{Kind: KindStory, Content: " "}, false},
+		{"group msg", Event{Kind: KindGroupMsg, Channel: gid, Content: env}, true},
+		{"group msg plaintext", Event{Kind: KindGroupMsg, Channel: gid, Content: "hi"}, false},
+		{"group msg bad id", Event{Kind: KindGroupMsg, Channel: "general", Content: env}, false},
+		{"discover", Event{Kind: KindProfile, Content: `{"name":"Ada","x25519":"` + protocol.B64(make([]byte, 32)) + `","discover":{"intent":"friends","interests":["hiking"],"area":"Lisbon"}}`}, true},
+		{"discover bad intent", Event{Kind: KindProfile, Content: `{"name":"Ada","x25519":"` + protocol.B64(make([]byte, 32)) + `","discover":{"intent":"spam"}}`}, false},
+	}
+	for _, c := range cases {
+		c.e.CreatedAt = now.Unix()
+		if err := Validate(Sign(k, c.e), now); (err == nil) != c.ok {
+			t.Errorf("%s: ok=%v err=%v", c.name, c.ok, err)
+		}
+	}
+	old := Sign(k, Event{Kind: KindStory, CreatedAt: now.Add(-25 * time.Hour).Unix(), Content: "yesterday"})
+	if Validate(old, now) == nil {
+		t.Error("expired story accepted")
+	}
+	if got := Hashtags("Love #LocalAI and #localai, not a#tag; #café!"); strings.Join(got, ",") != "localai,café" {
+		t.Errorf("hashtags %v", got)
+	}
+}
+
+// Vectors shared with apps/mobile/__tests__/community.test.ts.
+func TestPowAndAuthVectors(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	if b := PowBits(id, "0"); b != 3 {
+		t.Errorf("PowBits(id, 0) = %d", b)
+	}
+	n := MinePow(id, 12)
+	if n != "5861" || PowBits(id, n) < 12 {
+		t.Errorf("MinePow = %s (%d bits)", n, PowBits(id, n))
+	}
+	k := seedKey()
+	pub := protocol.B64(k.Public().(ed25519.PublicKey))
+	sig := protocol.B64(ed25519.Sign(k, AuthMessage("GET", "/v1/relay/inbox", 1765000000)))
+	now := time.Unix(1765000100, 0)
+	if !VerifyAuth(pub, sig, "GET", "/v1/relay/inbox", 1765000000, now, 5*time.Minute) {
+		t.Fatal("valid auth refused")
+	}
+	if VerifyAuth(pub, sig, "GET", "/v1/relay/other", 1765000000, now, 5*time.Minute) || VerifyAuth(pub, sig, "GET", "/v1/relay/inbox", 1765000000, now.Add(time.Hour), 5*time.Minute) {
+		t.Fatal("auth for another path or an old timestamp accepted")
+	}
+}

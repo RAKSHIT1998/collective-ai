@@ -114,6 +114,23 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/worker/jobs/{id}/fail", worker(s.workerFail))
 
 	// Community (signed events; direct messages are end-to-end encrypted on device)
+	// Open relay API: no account needed (proof of work or key signatures).
+	relay := &community.RelayAPI{Svc: s.Community, Name: "Collective coordinator relay", PowBits: s.Cfg.RelayPowBits,
+		ClientIP: s.ip,
+		Account: func(r *http.Request) string {
+			p, err := s.Auth.Authenticate(r.Context(), r.Header.Get("Authorization"))
+			if err != nil || p.APIKeyID != "" {
+				return ""
+			}
+			return p.UserID
+		},
+		Peers: func() []string {
+			if s.CommunityMesh == nil {
+				return []string{}
+			}
+			return s.CommunityMesh.Peers()
+		}}
+	relay.Mount(mux)
 	mux.HandleFunc("GET /v1/community/status", user(s.communityStatus))
 	mux.HandleFunc("GET /v1/community/keys", user(s.communityKeys))
 	mux.HandleFunc("POST /v1/community/keys", user(s.communityBindKey))

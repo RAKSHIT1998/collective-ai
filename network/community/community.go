@@ -27,11 +27,29 @@ import (
 
 // Event kinds.
 const (
-	KindProfile = "profile" // content: JSON {name, about, x25519}
-	KindPost    = "post"    // content: plain text, in a channel; reply_to optional
-	KindDM      = "dm"      // content: JSON {v, nonce, ciphertext} encrypted on device
-	KindDelete  = "delete"  // content: id of the author's own event to delete
+	KindProfile  = "profile"  // content: JSON {name, about, x25519, discover?}
+	KindPost     = "post"     // content: text (+ image tokens); channel, or "" for the author's own timeline; reply_to optional
+	KindDM       = "dm"       // content: JSON {v, nonce, ciphertext} encrypted on device
+	KindDelete   = "delete"   // content: id of the author's own event to delete
+	KindFollow   = "follow"   // content: JSON array of followed pubkeys; the latest one replaces earlier ones
+	KindReaction = "reaction" // reply_to: the event reacted to; content: one emoji
+	KindRepost   = "repost"   // reply_to: the event shared; content: optional quote
+	KindStory    = "story"    // content: text and/or image tokens; gone 24 h after created_at
+	KindGroupMsg = "gmsg"     // channel: group id; content: JSON {v, epoch, nonce, ciphertext} under the group key
 )
+
+const (
+	MaxFollows   = 2000
+	MaxQuote     = 280
+	MaxStoryText = 280
+	// StoryTTL is how long a story lives; relays drop it afterwards.
+	StoryTTL = 24 * time.Hour
+)
+
+var groupRe = regexp.MustCompile(`^g[0-9a-f]{30}$`)
+
+// IsGroupID reports whether s names an encrypted group (g + 30 hex digits).
+func IsGroupID(s string) bool { return groupRe.MatchString(s) }
 
 const (
 	idPrefix  = "collective-community-v1\n"
@@ -59,13 +77,28 @@ type Event struct {
 	ReplyTo   string `json:"reply_to,omitempty"`
 	Content   string `json:"content"`
 	Sig       string `json:"sig"`
+	// Pow is an optional proof-of-work nonce (see PowBits). It is not part
+	// of the id, but the proof is bound to the id, so it can't be moved to
+	// another event. Independent relays ask for it instead of an account.
+	Pow string `json:"pow,omitempty"`
 }
 
 // Profile is the content of a profile event.
 type Profile struct {
-	Name   string `json:"name"`
-	About  string `json:"about,omitempty"`
-	X25519 string `json:"x25519"` // encryption key for direct messages, base64url
+	Name     string    `json:"name"`
+	About    string    `json:"about,omitempty"`
+	X25519   string    `json:"x25519"` // encryption key for direct messages, base64url
+	Discover *Discover `json:"discover,omitempty"`
+}
+
+// Discover is an opt-in card for meeting people (friends, dating,
+// networking). Public: anything here can be seen by anyone.
+type Discover struct {
+	Intent    string   `json:"intent"` // friends | dating | networking
+	Bio       string   `json:"bio,omitempty"`
+	Interests []string `json:"interests,omitempty"`
+	Area      string   `json:"area,omitempty"` // coarse, typed by the person (e.g. a city); never GPS
+	Photo     string   `json:"photo,omitempty"`
 }
 
 // canonical is a length-prefixed encoding: unambiguous and identical in
@@ -139,8 +172,19 @@ func Validate(e Event, now time.Time) error {
 		if x, err := protocol.FromB64(p.X25519); err != nil || len(x) != 32 {
 			return invalid("profile x25519 key")
 		}
+		if d := p.Discover; d != nil {
+			if (d.Intent != "friends" && d.Intent != "dating" && d.Intent != "networking") || utf8.RuneCountInString(d.Bio) > 500 ||
+				len(d.Interests) > 10 || utf8.RuneCountInString(d.Area) > 60 || (d.Photo != "" && !isID(d.Photo)) {
+				return invalid("profile discover card")
+			}
+			for _, t := range d.Interests {
+				if n := utf8.RuneCountInString(t); n == 0 || n > 30 {
+					return invalid("profile interests")
+				}
+			}
+		}
 	case KindPost:
-		if !channelRe.MatchString(e.Channel) || e.Recipient != "" {
+		if (e.Channel != "" && !channelRe.MatchString(e.Channel)) || e.Recipient != "" {
 			return invalid("post channel")
 		}
 		if n := utf8.RuneCountInString(e.Content); n == 0 || n > MaxPostChars || strings.TrimSpace(e.Content) == "" {
@@ -170,6 +214,56 @@ func Validate(e Event, now time.Time) error {
 	case KindDelete:
 		if e.Channel != "" || e.Recipient != "" || e.ReplyTo != "" || !isID(e.Content) {
 			return invalid("delete target")
+		}
+	case KindFollow:
+		if e.Channel != "" || e.Recipient != "" || e.ReplyTo != "" {
+			return invalid("follow fields")
+		}
+		var keys []string
+		if err := json.Unmarshal([]byte(e.Content), &keys); err != nil || len(keys) > MaxFollows {
+			return invalid("follow list")
+		}
+		for _, k := range keys {
+			if b, err := protocol.FromB64(k); err != nil || len(b) != ed25519.PublicKeySize {
+				return invalid("follow list key")
+			}
+		}
+	case KindReaction:
+		if e.Channel != "" || e.Recipient != "" || !isID(e.ReplyTo) {
+			return invalid("reaction target")
+		}
+		if n := utf8.RuneCountInString(e.Content); n == 0 || n > 8 || strings.ContainsAny(e.Content, " \n\t") {
+			return invalid("reaction must be one emoji")
+		}
+	case KindRepost:
+		if e.Channel != "" || e.Recipient != "" || !isID(e.ReplyTo) || utf8.RuneCountInString(e.Content) > MaxQuote {
+			return invalid("repost fields")
+		}
+	case KindStory:
+		if e.Channel != "" || e.Recipient != "" || e.ReplyTo != "" {
+			return invalid("story fields")
+		}
+		imgs := ImageRefs(e.Content)
+		text := strings.TrimSpace(imageRe.ReplaceAllString(e.Content, ""))
+		if (text == "" && len(imgs) == 0) || len(imgs) > 1 || utf8.RuneCountInString(text) > MaxStoryText ||
+			strings.Count(e.Content, "{{image:") != len(imgs) {
+			return invalid("story content")
+		}
+		if now.After(time.Unix(e.CreatedAt, 0).Add(StoryTTL)) {
+			return invalid("story expired")
+		}
+	case KindGroupMsg:
+		if !IsGroupID(e.Channel) || e.Recipient != "" || len(e.Content) > MaxDMSize || (e.ReplyTo != "" && !isID(e.ReplyTo)) {
+			return invalid("group message fields")
+		}
+		var env struct {
+			V          int    `json:"v"`
+			Epoch      int    `json:"epoch"`
+			Nonce      string `json:"nonce"`
+			Ciphertext string `json:"ciphertext"`
+		}
+		if err := json.Unmarshal([]byte(e.Content), &env); err != nil || env.V != 1 || env.Epoch < 0 || env.Nonce == "" || env.Ciphertext == "" {
+			return invalid("group message envelope")
 		}
 	default:
 		return invalid("unknown kind %q", e.Kind)
@@ -258,4 +352,86 @@ func ImageRefs(content string) []string {
 		out = append(out, m[1])
 	}
 	return out
+}
+
+var hashtagRe = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])#([\p{L}\p{N}_]{1,32})`)
+
+// Hashtags returns the lower-cased, de-duplicated #tags in text.
+func Hashtags(text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range hashtagRe.FindAllStringSubmatch(text, -1) {
+		t := strings.ToLower(m[1])
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- proof of work
+
+const powPrefix = "collective-pow-v1\n"
+
+// PowBits is the number of leading zero bits of
+// SHA-256("collective-pow-v1\n" + id + "\n" + nonce). Finding a nonce with
+// d zero bits takes about 2^d hashes, which makes flooding a relay costly.
+func PowBits(id, nonce string) int {
+	h := sha256.Sum256([]byte(powPrefix + id + "\n" + nonce))
+	n := 0
+	for _, b := range h {
+		if b == 0 {
+			n += 8
+			continue
+		}
+		for b&0x80 == 0 {
+			n++
+			b <<= 1
+		}
+		break
+	}
+	return n
+}
+
+// MinePow finds a nonce giving at least bits zero bits (for tests and tools).
+func MinePow(id string, bits int) string {
+	for i := 0; ; i++ {
+		n := strconv.Itoa(i)
+		if PowBits(id, n) >= bits {
+			return n
+		}
+	}
+}
+
+// ---------------------------------------------------------------- relay auth
+
+const authPrefix = "collective-relay-auth-v1\n"
+
+// AuthMessage is what a client signs to prove it holds a key when reading
+// its private inbox from a relay that has no accounts.
+func AuthMessage(method, path string, ts int64) []byte {
+	return []byte(authPrefix + method + "\n" + path + "\n" + strconv.FormatInt(ts, 10))
+}
+
+// VerifyAuth checks a request signature made within maxAge of now.
+func VerifyAuth(pubB64, sigB64, method, path string, ts int64, now time.Time, maxAge time.Duration) bool {
+	if d := now.Sub(time.Unix(ts, 0)); d > maxAge || d < -maxAge {
+		return false
+	}
+	pub, err := protocol.FromB64(pubB64)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := protocol.FromB64(sigB64)
+	return err == nil && len(sig) == ed25519.SignatureSize && ed25519.Verify(pub, AuthMessage(method, path, ts), sig)
+}
+
+// IsID reports whether s is an event id (64 lowercase hex characters).
+func IsID(s string) bool { return isID(s) }
+
+// IsPubKey reports whether s is a base64url Ed25519 public key.
+func IsPubKey(s string) bool {
+	b, err := protocol.FromB64(s)
+	return err == nil && len(b) == ed25519.PublicKeySize
 }

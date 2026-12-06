@@ -16,6 +16,8 @@ import (
 	"github.com/collective-ai/collective/backend/internal/directory"
 	cp "github.com/collective-ai/collective/network/community"
 	"github.com/collective-ai/collective/network/protocol"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 type member struct {
@@ -158,7 +160,8 @@ type relay struct {
 	user string
 }
 
-func startRelay(t *testing.T, ctx context.Context, schema string, netKey ed25519.PrivateKey, bootstrap []string) *relay {
+// openSchema gives a test relay its own migrated schema in the test database.
+func openSchema(t *testing.T, ctx context.Context, schema string) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	admin, err := db.Open(ctx, dsn)
@@ -183,6 +186,12 @@ func startRelay(t *testing.T, ctx context.Context, schema string, netKey ed25519
 	if _, err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	return pool
+}
+
+func startRelay(t *testing.T, ctx context.Context, schema string, netKey ed25519.PrivateKey, bootstrap []string, peers ...peer.AddrInfo) *relay {
+	t.Helper()
+	pool := openSchema(t, ctx, schema)
 	var uid string
 	if err := pool.QueryRow(ctx, `INSERT INTO users (email, password_hash) VALUES ($1,'x') RETURNING id`, schema+"@example.test").Scan(&uid); err != nil {
 		t.Fatal(err)
@@ -192,7 +201,7 @@ func startRelay(t *testing.T, ctx context.Context, schema string, netKey ed25519
 		t.Fatal(err)
 	}
 	svc := &community.Service{DB: pool, NetKey: netKey}
-	mesh, err := community.StartMesh(ctx, svc, dir, 500*time.Millisecond)
+	mesh, err := community.StartMesh(ctx, svc, community.MeshConfig{Host: dir.Node.Host, Dir: dir, Peers: peers, SyncEvery: 500 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

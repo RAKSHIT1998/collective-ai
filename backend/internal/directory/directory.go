@@ -35,7 +35,7 @@ type Directory struct {
 
 // Start launches the node, publishes this coordinator and advertises it until ctx ends.
 func Start(ctx context.Context, signing ed25519.PrivateKey, publicURL, region, keyFile string, listen, bootstrap []string) (*Directory, error) {
-	id, err := loadOrCreateKey(keyFile)
+	id, err := LoadOrCreateKey(keyFile)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,8 @@ func (d *Directory) Records(ctx context.Context) []p2p.SignedRecord {
 	return out
 }
 
-func loadOrCreateKey(path string) (ed25519.PrivateKey, error) {
+// LoadOrCreateKey reads a libp2p identity seed from path, creating it on first run.
+func LoadOrCreateKey(path string) (ed25519.PrivateKey, error) {
 	if b, err := os.ReadFile(path); err == nil {
 		seed, err := protocol.FromB64(string(b))
 		if err != nil || len(seed) != ed25519.SeedSize {
