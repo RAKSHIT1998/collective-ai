@@ -155,7 +155,7 @@ func Load() (*Config, error) {
 	c.P2PListen = splitList(os.Getenv("P2P_LISTEN"))
 	c.P2PBootstrap = splitList(os.Getenv("P2P_BOOTSTRAP"))
 	c.P2PKeyFile = env("P2P_KEY_FILE", ".coordinator-p2p.key")
-	c.RelayPowBits = 16
+	c.RelayPowBits = 12
 	if v := os.Getenv("RELAY_POW_BITS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n > 28 {

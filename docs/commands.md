@@ -11,6 +11,7 @@ Run `make help` for the live list. All targets were exercised in development.
 | `compose-up` / `compose-worker` / `compose-down` | Full stack in containers |
 | `docker-build` | Build coordinator and worker images |
 | `backend-build` / `backend-run` | Build / run the coordinator |
+| `relay-build` / `relay-run` | Build / run an independent community relay (`DATABASE_URL` required) |
 | `backend-migrate` / `backend-seed` / `backend-check` / `backend-admin EMAIL=` | DB migrations, catalogue seed, readiness, grant admin |
 | `backend-test` / `backend-lint` | Go unit tests; gofmt + vet |
 | `worker-build` / `worker-llama [CUDA=1]` | Worker binary; llama-server at the pinned commit |

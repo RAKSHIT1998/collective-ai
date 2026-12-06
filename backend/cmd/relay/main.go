@@ -16,7 +16,7 @@
 //	P2P_KEY_FILE             this relay's libp2p identity (default .relay-p2p.key)
 //	RELAY_PEERS              relays to federate with: multiaddrs with /p2p/<peer id>
 //	RELAY_NAME               name shown to apps
-//	RELAY_POW_BITS           proof of work asked of each event (default 16)
+//	RELAY_POW_BITS           proof of work asked of each event and upload (default 12)
 //	NETWORK_PUBLIC_KEY       optional: follow removals signed by this network key (base64)
 //	TRUST_PROXY_HEADERS      true behind a reverse proxy that sets X-Forwarded-For
 //	COMMUNITY_SYNC_INTERVAL  how often to pull missed events from peers (default 30s)
@@ -114,7 +114,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 }
 
 func serve(ctx context.Context, svc *community.Service) error {
-	powBits, err := strconv.Atoi(env("RELAY_POW_BITS", "16"))
+	powBits, err := strconv.Atoi(env("RELAY_POW_BITS", "12"))
 	if err != nil || powBits < 0 || powBits > 28 {
 		return errors.New("RELAY_POW_BITS must be 0 to 28")
 	}

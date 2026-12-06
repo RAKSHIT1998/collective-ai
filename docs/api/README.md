@@ -44,6 +44,34 @@ re-checked against the database on every request).
 | POST /v1/chat/completions | key/user | [OpenAI-compatible](openai-compatibility.md) |
 | /v1/admin/… | admin | Overview, workers, jobs (no content), models, users, credits, community reports and removal, audit |
 
+## Open relay API (`/v1/relay`)
+
+Served by every coordinator and by every independent relay (`cmd/relay`).
+No account needed. Auth types here: **open**; **pow** (the event's `pow`
+nonce has enough leading zero bits, or the request carries the access token
+of an account the event's key is linked to); **signed** (`X-Collective-Pubkey`,
+`X-Collective-Ts`, `X-Collective-Sig`, see [community](../community.md)).
+Rate limits are per IP and per key.
+
+| Method & path | Auth | Purpose |
+|---|---|---|
+| GET /v1/relay/info | open | Name, `pow_bits`, `upload_pow_bits`, limits, kinds, peers, `follows_network_moderation` |
+| POST /v1/relay/events | pow | Publish any signed event; 201 stored, 200 already had it |
+| GET /v1/relay/feed?authors=a,b&before= | open | Posts and reposts by these keys, newest first |
+| GET /v1/relay/explore?before= | open | Newest posts and reposts from everyone |
+| GET /v1/relay/tags; /tags/{tag}?before= | open | Trending hashtags (24 h); posts with a tag |
+| GET /v1/relay/events?ids=; /events/{id}/replies | open | Events by id (repost targets); replies, oldest first |
+| GET /v1/relay/stats?ids=&viewer= | open | Reactions by emoji, reposts, replies; the viewer's own reaction and repost ids |
+| GET /v1/relay/follows/{pubkey}; /follows/{pubkey}/list | open | Who a key follows and its follower count; its newest signed follow list |
+| GET /v1/relay/stories?authors= | open | Live stories (24 h) |
+| GET /v1/relay/groups/{id}?after= | open | Encrypted group messages after a cursor |
+| GET /v1/relay/discover?intent= | open | Opt-in Discover cards (latest profile of each person who has one) |
+| GET /v1/relay/profiles?pubkeys= or ?q= | open | Profiles |
+| GET /v1/relay/channels; /channels/{name}/posts | open | Channels and their posts |
+| GET /v1/relay/inbox?after= | signed | DMs to or from the signing key after a cursor |
+| PUT /v1/relay/blobs/{sha256} | signed + pow | Upload a photo (raw bytes ≤ 512 KB; body must hash to the path; `X-Collective-Pow` over the hash, or an account token; 64 MB per key) |
+| GET /v1/relay/blobs/{sha256} | open | Photo bytes, from peer relays if needed |
+
 Job lifecycle: `CREATED → QUEUED → ASSIGNED → ACCEPTED → RUNNING →
 COMPLETED`, with `RETRYING → QUEUED` on worker failure or lease expiry (up
 to 3 attempts, failed workers excluded), and terminal `FAILED`, `EXPIRED`

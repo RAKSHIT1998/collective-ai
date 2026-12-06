@@ -224,6 +224,11 @@ export class SocialClient {
     await this.pool.publish(deleteEvent(this.identity(), eventId, nowSec()));
   }
 
+  /** Uploads a public photo (for a Discover card) and returns its hash. */
+  uploadPhoto(bytes: Uint8Array): Promise<string> {
+    return this.pool.upload(this.identity(), bytes);
+  }
+
   image(hash: string): Promise<Uint8Array> {
     return this.pool.blob(hash);
   }

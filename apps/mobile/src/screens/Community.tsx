@@ -12,21 +12,27 @@ import { PickedPhoto, dataUri, pickPhotos } from '../native/photos';
 import { useApp } from '../state/AppState';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, SectionTitle, Segmented, Sheet } from '../ui/components';
 import { radius, space, type, useTheme } from '../ui/theme';
+import { DiscoverView, ExploreFeed, GroupsView, HomeFeed, PersonView, RelaySettings, useSocial } from './Social';
 
-type View_ = { kind: 'home' } | { kind: 'channel'; name: string } | { kind: 'dm'; peer: string };
+type View_ = { kind: 'home' } | { kind: 'channel'; name: string } | { kind: 'dm'; peer: string } | { kind: 'person'; pubkey: string };
+type Tab = 'home' | 'explore' | 'discover' | 'groups' | 'channels' | 'messages';
+const TABS: { value: Tab; label: string }[] = [
+  { value: 'home', label: 'Home' }, { value: 'explore', label: 'Explore' }, { value: 'discover', label: 'Discover' },
+  { value: 'groups', label: 'Groups' }, { value: 'channels', label: 'Channels' }, { value: 'messages', label: 'Messages' },
+];
 
-const ago = (sec: number) => {
+export const ago = (sec: number) => {
   const d = Math.max(0, Date.now() / 1000 - sec);
   if (d < 60) return 'now';
   if (d < 3600) return `${Math.floor(d / 60)}m`;
   if (d < 86400) return `${Math.floor(d / 3600)}h`;
   return new Date(sec * 1000).toLocaleDateString();
 };
-const nameOf = (p: Person) => p.profile?.name ?? 'Unknown';
+export const nameOf = (p: { profile: { name: string } | null }) => p.profile?.name ?? 'Unknown';
 const summary = (content: string) => { const p = parsePost(content); return p.text || (p.images.length ? '🖼 Photo' : ''); };
-const errText = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error)?.message ?? 'Something went wrong.');
+export const errText = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error)?.message ?? 'Something went wrong.');
 
-function usePolling(fn: () => void, ms: number, active: boolean) {
+export function usePolling(fn: () => void, ms: number, active: boolean) {
   const ref = useRef(fn);
   ref.current = fn;
   useEffect(() => {
@@ -36,7 +42,7 @@ function usePolling(fn: () => void, ms: number, active: boolean) {
   }, [ms, active]);
 }
 
-function Composer({ placeholder, onSend, hint }: { placeholder: string; onSend: (t: string, photos: Uint8Array[]) => Promise<void>; hint?: React.ReactNode }) {
+export function Composer({ placeholder, onSend, hint }: { placeholder: string; onSend: (t: string, photos: Uint8Array[]) => Promise<void>; hint?: React.ReactNode }) {
   const c = useTheme();
   const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
@@ -95,7 +101,7 @@ function Composer({ placeholder, onSend, hint }: { placeholder: string; onSend: 
 }
 
 /** Shows photos once their bytes are fetched (and, for DMs, decrypted). */
-function Photos({ load, keys }: { load: (i: number) => Promise<Uint8Array>; keys: string[] }) {
+export function Photos({ load, keys }: { load: (i: number) => Promise<Uint8Array>; keys: string[] }) {
   const c = useTheme();
   const [uris, setUris] = useState<(string | null | undefined)[]>(keys.map(() => undefined));
   const [full, setFull] = useState<string | null>(null);
@@ -134,7 +140,10 @@ export function Community() {
   const [ready, setReady] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [view, setView] = useState<View_>({ kind: 'home' });
-  const [tab, setTab] = useState<'channels' | 'messages'>('channels');
+  const [tab, setTab] = useState<Tab>('home');
+  const [tag, setTag] = useState<string | null>(null);
+  const [relaySheet, setRelaySheet] = useState(false);
+  const { social, relays: extraRelays, setRelays: setExtraRelays } = useSocial(ready ? client : null);
   const [relays, setRelays] = useState<{ p2p: boolean; peers: number } | null>(null);
   const [blockedVersion, setBlockedVersion] = useState(0);
   const [restore, setRestore] = useState(false);
@@ -206,6 +215,10 @@ export function Community() {
   }
 
   if (view.kind === 'channel') return <ChannelView client={client} name={view.name} onBack={() => setView({ kind: 'home' })} onBlock={block} onMessage={(p) => setView({ kind: 'dm', peer: p })} />;
+  if (view.kind === 'person' && social) {
+    return <PersonView social={social} pubkey={view.pubkey} onBack={() => setView({ kind: 'home' })} onMessage={(p) => setView({ kind: 'dm', peer: p })}
+      onBlock={(p) => block({ pubkey: p.pubkey, profile: p.profile })} onTag={(t) => { setTag(t); setTab('explore'); setView({ kind: 'home' }); }} />;
+  }
   if (view.kind === 'dm') return <DMThread client={client} peer={view.peer} onBack={() => setView({ kind: 'home' })} onBlock={block} />;
 
   return (
@@ -213,16 +226,28 @@ export function Community() {
       <View style={{ paddingHorizontal: space.lg, paddingTop: space.lg }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={[type.title, { color: c.text }]}>Community</Text>
-          {relays ? <Badge label={relays.p2p ? `${relays.peers + 1} RELAYS` : '1 RELAY'} tone={relays.p2p && relays.peers > 0 ? 'success' : 'neutral'} /> : null}
+          <Pressable onPress={() => setRelaySheet(true)} accessibilityRole="button" accessibilityLabel="Relays">
+            {relays ? <Badge label={`${(relays.p2p ? relays.peers + 1 : 1) + extraRelays.length} RELAYS ›`} tone={relays.p2p && relays.peers > 0 ? 'success' : 'neutral'} /> : <Badge label="RELAYS ›" />}
+          </Pressable>
         </View>
         <Text style={[type.caption, { color: c.textFaint, marginTop: 2 }]}>You are {client.person(client.identity!.pubkey).profile?.name ?? 'Member'} · {fingerprint(client.identity!.pubkey)}</Text>
-        <View style={{ marginTop: space.md }}>
-          <Segmented options={[{ value: 'channels', label: 'Channels' }, { value: 'messages', label: 'Messages' }]} value={tab} onChange={setTab} />
-        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm, marginTop: space.md }}>
+          {TABS.map((t) => (
+            <Pressable key={t.value} onPress={() => setTab(t.value)} accessibilityRole="tab" accessibilityState={{ selected: tab === t.value }}
+              style={{ paddingHorizontal: space.md, paddingVertical: 7, borderRadius: 18, backgroundColor: tab === t.value ? c.accent : c.elevated }}>
+              <Text style={[type.small, { color: tab === t.value ? c.accentText : c.text, fontWeight: '600' }]}>{t.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
       </View>
-      {tab === 'channels'
-        ? <ChannelList client={client} onOpen={(name) => setView({ kind: 'channel', name })} />
-        : <Inbox key={blockedVersion} client={client} onOpen={(peer) => setView({ kind: 'dm', peer })} onUnblocked={() => setBlockedVersion((v) => v + 1)} />}
+      {social && tab === 'home' ? <HomeFeed key={blockedVersion} social={social} onPerson={(k) => setView({ kind: 'person', pubkey: k })} onTag={(t) => { setTag(t); setTab('explore'); }} />
+        : social && tab === 'explore' ? <ExploreFeed key={blockedVersion} social={social} onPerson={(k) => setView({ kind: 'person', pubkey: k })} tag={tag} setTag={setTag} />
+          : social && tab === 'discover' ? <DiscoverView social={social} onMessage={(p) => setView({ kind: 'dm', peer: p })} />
+            : social && tab === 'groups' ? <GroupsView social={social} community={client} />
+              : tab === 'channels'
+                ? <ChannelList client={client} onOpen={(name) => setView({ kind: 'channel', name })} />
+                : <Inbox key={blockedVersion} client={client} onOpen={(peer) => setView({ kind: 'dm', peer })} onUnblocked={() => setBlockedVersion((v) => v + 1)} />}
+      {social ? <RelaySettings visible={relaySheet} onClose={() => setRelaySheet(false)} social={social} relays={extraRelays} setRelays={setExtraRelays} /> : null}
     </View>
   );
 }

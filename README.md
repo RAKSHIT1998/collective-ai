@@ -38,9 +38,16 @@ OpenAI-compatible API on top of the same network.
 4. **Phone GPUs.** Phones run models on their GPU where they can (Metal on
    iPhone, OpenCL on Adreno 700+ with the Q4_0 "(GPU)" models), falling back
    to the CPU. `SCHEDULER_MOBILE_ONLY=true` runs the network on phones alone.
-5. **Community.** Public channels and end-to-end encrypted direct messages,
-   with photos, signed on the phone and relayed between coordinators over
-   libp2p, each with its own copy. Keys can be backed up with a passphrase. See [docs/community.md](docs/community.md).
+5. **Community.** A decentralised social network:
+   - a timeline with follows, likes, reposts and hashtags;
+   - 24-hour stories and profile photo grids;
+   - end-to-end encrypted DMs and group chats;
+   - opt-in Discover with mutual matches;
+   - channels.
+
+   Everything is signed on the phone. Anyone can run a relay (`cmd/relay`,
+   no account or network key). Relays federate over libp2p, and the app
+   publishes to several of them. See [docs/community.md](docs/community.md).
 6. **Peer-to-peer discovery.** Coordinators publish signed records on a
    private libp2p DHT, so workers and apps aren't tied to one fixed URL and
    survive the loss of a coordinator.

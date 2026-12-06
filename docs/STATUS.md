@@ -55,7 +55,7 @@ What is not verified:
 | Phones-only network (`SCHEDULER_MOBILE_ONLY`) | Tested + verified | Scheduler unit test; live test with a server online: the job waited for a phone, then a phone served it; no attempts went to the server |
 | Subscription / ad-preference UI | Not started (by design) | Payments don't exist. The UI says no plan can be bought and no ads are shown |
 
-## Community (decentralised channels and messaging)
+## Community (decentralised social network)
 
 | Feature | Status | Evidence / notes |
 |---|---|---|
@@ -66,7 +66,15 @@ What is not verified:
 | Community screen in the app (channels, replies, DMs, photos, key backup, block, report, delete) | Implemented | Typechecks and bundles; not run on a device |
 | Photos in channels and DMs (DM photos end-to-end encrypted), fetched between relays by hash | Verified | Integration tests (upload rules, removal by hash, relay-to-relay fetch and removal); live across two relays with separate databases. Photo picker and re-encoding not run on a phone |
 | Passphrase-encrypted key backup and restore | Verified | App unit tests (wrong passphrase refused, same identity restored); live: restored keys read an earlier DM. Restore screen not run on a phone |
-| Files and video, push, simultaneous multi-device keys, forward secrecy | Not started | See `docs/community.md` limitations |
+| Independent relays (`cmd/relay`: no network key, no accounts, no Redis) federating per hop with chosen peers | Tested + verified | Integration test (coordinator relay + independent relay on libp2p, via HTTP); live: coordinator process + relay process, separate databases |
+| Open `/v1/relay` API: proof of work, signed inbox and uploads, per-IP/per-key limits | Tested + verified | Go and TS share PoW and signature vectors; integration test covers refusals (no PoW, unsigned, stale, wrong key, body/hash mismatch) |
+| Multi-relay client in the app (publish to all, merge and verify reads) | Tested + verified | Unit tests (mocked relays, one down); live test |
+| Home timeline, follows, likes, reposts, replies, hashtags and Explore | Tested + verified | Integration test; live: a follow, a photo post with a hashtag, and a like, repost and reply counted across relays |
+| 24-hour stories | Tested + verified | Expired stories refused and pruned; live: a story reached the follower |
+| End-to-end encrypted groups (keys in DMs, re-key on removal) | Tested + verified | Unit tests (wrong key, moved message, forged sender, post-removal); live: two-way group chat, relay holds only ciphertext |
+| Discover cards and matches (likes sealed in DMs) | Tested + verified | Unit tests; live: a mutual like produced the match on both sides |
+| Social screens in the app (Home with stories, Explore, Discover, Groups, profiles with a photo grid, Relays) | Implemented | Typechecks and bundles to Hermes bytecode; not run on a device. Proof-of-work time on a phone not measured (about 0.4 s estimated at 12 bits) |
+| Files and video, calls, push, simultaneous multi-device keys, forward secrecy, phones relaying | Not started | See `docs/community.md` limitations |
 
 ## Product B — contributor system
 

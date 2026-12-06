@@ -48,12 +48,17 @@ compose-down: ## Stop all compose services
 	$(COMPOSE) --profile app --profile worker down
 docker-build: ## Build coordinator and worker images
 	docker build -f infrastructure/docker/coordinator.Dockerfile -t collective/coordinator:dev .
+	docker build -f infrastructure/docker/relay.Dockerfile -t collective/relay:dev .
 	docker build -f infrastructure/docker/gpu-worker.Dockerfile --build-arg LLAMA_CPP_COMMIT=$(LLAMA_COMMIT) -t collective/gpu-worker:dev .
 
 ##@ Backend (coordinator)
-.PHONY: backend-build backend-run backend-migrate backend-seed backend-check backend-test backend-lint backend-admin
+.PHONY: relay-build relay-run backend-build backend-run backend-migrate backend-seed backend-check backend-test backend-lint backend-admin
 backend-build: ## Build the coordinator binary into bin/
 	go build -trimpath -o $(BIN)/coordinator ./backend/cmd/coordinator
+relay-build: ## Build the independent community relay into bin/
+	go build -trimpath -o $(BIN)/relay ./backend/cmd/relay
+relay-run: relay-build ## Run an independent community relay (needs DATABASE_URL; see docs/community.md)
+	$(LOAD_ENV) $(BIN)/relay serve
 backend-run: backend-build ## Run the coordinator (migrates and seeds on start)
 	$(LOAD_ENV) $(BIN)/coordinator serve
 backend-migrate: ## Apply database migrations
@@ -112,7 +117,7 @@ web-build: ## Production build of the web dashboard
 dev: ## Start infra (if Docker is available) and run the coordinator
 	@if command -v docker >/dev/null && docker info >/dev/null 2>&1; then $(MAKE) --no-print-directory infra-up; else echo "docker unavailable: using already-running postgres/redis from .env"; fi
 	@$(MAKE) --no-print-directory backend-run
-build: backend-build worker-build ## Build all binaries (and the web dashboard if present)
+build: backend-build relay-build worker-build ## Build all binaries (and the web dashboard if present)
 	@if [ -f $(WEB)/package.json ]; then $(MAKE) --no-print-directory web-build; fi
 test: backend-test frontend-test ## Unit tests for everything
 lint: backend-lint frontend-typecheck ## Static checks for everything
