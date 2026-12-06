@@ -204,6 +204,10 @@ func TestPowAndAuthVectors(t *testing.T) {
 	k := seedKey()
 	pub := protocol.B64(k.Public().(ed25519.PublicKey))
 	sig := protocol.B64(ed25519.Sign(k, AuthMessage("GET", "/v1/relay/inbox", 1765000000)))
+	// Pinned so the app's implementation can be checked against it.
+	if pub != "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ" || sig != "IkWUpo8-0wZpNakSMvPBvjlJBKBacQpBkU73-RRf9uqDT00P5J94dUHtQGu_v3A63szaM28ID1FPTc9ilPKmCg" {
+		t.Errorf("auth vector changed: %s %s", pub, sig)
+	}
 	now := time.Unix(1765000100, 0)
 	if !VerifyAuth(pub, sig, "GET", "/v1/relay/inbox", 1765000000, now, 5*time.Minute) {
 		t.Fatal("valid auth refused")

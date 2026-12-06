@@ -25,7 +25,7 @@ type RelayAPI struct {
 	Svc *Service
 	// Name is shown to clients (for example "Collective relay, Berlin").
 	Name string
-	// PowBits is the proof of work an event needs; uploads need PowBits+2.
+	// PowBits is the proof of work an event or an upload needs.
 	PowBits int
 	// Account, when set, returns the user id of a request authenticated
 	// with an account on this relay (coordinators); such users' bound keys
@@ -107,7 +107,7 @@ func (a *RelayAPI) info(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.JSON(w, 200, map[string]any{
 		"name": a.Name, "software": "collective-relay", "protocol": 1,
-		"pow_bits": a.PowBits, "upload_pow_bits": a.PowBits + 2,
+		"pow_bits": a.PowBits, "upload_pow_bits": a.PowBits,
 		"max_blob_bytes": MaxBlobBytes, "blob_quota_bytes": UserBlobQuota,
 		"follows_network_moderation": a.Svc.netPub() != nil,
 		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg},
@@ -349,7 +349,8 @@ func (a *RelayAPI) inbox(w http.ResponseWriter, r *http.Request) error {
 
 // putBlob stores an image under its hash. The request is signed by a
 // community key (the quota is per key) and carries proof of work over the
-// hash in X-Collective-Pow, so filling a relay costs real compute.
+// hash in X-Collective-Pow (unless it comes from an account on this relay),
+// so filling a relay costs real compute.
 func (a *RelayAPI) putBlob(w http.ResponseWriter, r *http.Request) error {
 	pub, err := a.signedKey(r)
 	if err != nil {
@@ -359,7 +360,7 @@ func (a *RelayAPI) putBlob(w http.ResponseWriter, r *http.Request) error {
 		return errRelayBusy
 	}
 	hash := r.PathValue("hash")
-	if cp.PowBits(hash, r.Header.Get("X-Collective-Pow")) < a.PowBits+2 {
+	if a.account(r) == "" && cp.PowBits(hash, r.Header.Get("X-Collective-Pow")) < a.PowBits {
 		return errNeedPow
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBlobBytes+1))

@@ -168,6 +168,8 @@ export class CommunityClient {
       if (this.blocked.has(peer)) continue;
       const prof = this.profiles.get(peer);
       const payload = prof ? decryptDmPayload(id, e, prof.x25519) : null;
+      // Discover likes and group keys travel as DMs; they aren't conversation messages.
+      if (payload && (payload.like || payload.invite) && !payload.text) continue;
       const list = byPeer.get(peer) ?? [];
       list.push({ id: e.id, from: e.pubkey, to: e.recipient!, at: e.created_at, text: payload?.text ?? null, images: payload?.images ?? [],
         mine: e.pubkey === id.pubkey });

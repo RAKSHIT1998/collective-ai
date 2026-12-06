@@ -22,7 +22,7 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha';
 import { b64urlEncode } from './mobileWorker';
 import { b64urlDecode } from './verify';
 
-export type EventKind = 'profile' | 'post' | 'dm' | 'delete';
+export type EventKind = 'profile' | 'post' | 'dm' | 'delete' | 'follow' | 'reaction' | 'repost' | 'story' | 'gmsg';
 
 export interface CommunityEvent {
   id: string;
@@ -34,9 +34,11 @@ export interface CommunityEvent {
   reply_to?: string;
   content: string;
   sig: string;
+  /** Proof-of-work nonce for relays without accounts; not part of the id. */
+  pow?: string;
 }
 
-export type UnsignedEvent = Omit<CommunityEvent, 'id' | 'pubkey' | 'sig'>;
+export type UnsignedEvent = Omit<CommunityEvent, 'id' | 'pubkey' | 'sig' | 'pow'>;
 
 export interface CommunityIdentity {
   /** Ed25519 seed (signing), base64url. Secret. */
@@ -47,7 +49,17 @@ export interface CommunityIdentity {
   x25519Pub: string;
 }
 
-export interface Profile { name: string; about?: string; x25519: string }
+/** An opt-in card for Discover (friends, dating or networking). Public. */
+export interface Discover {
+  intent: 'friends' | 'dating' | 'networking';
+  bio?: string;
+  interests?: string[];
+  area?: string;
+  /** Hash of a public photo blob. */
+  photo?: string;
+}
+
+export interface Profile { name: string; about?: string; x25519: string; discover?: Discover }
 
 export type RandomBytes = (n: number) => Uint8Array;
 
@@ -107,9 +119,18 @@ export function bindProof(id: CommunityIdentity, userId: string): string {
   return b64urlEncode(ed25519.sign(utf8ToBytes(BIND_PREFIX + userId), b64urlDecode(id.seed)));
 }
 
-export function profileEvent(id: CommunityIdentity, name: string, about: string, nowSec: number): CommunityEvent {
+export function profileEvent(id: CommunityIdentity, name: string, about: string, nowSec: number, discover?: Discover): CommunityEvent {
   const p: Profile = { name: name.trim().slice(0, 40), x25519: id.x25519Pub };
   if (about.trim()) p.about = about.trim().slice(0, 280);
+  if (discover) {
+    const d: Discover = { intent: discover.intent };
+    if (discover.bio?.trim()) d.bio = [...discover.bio.trim()].slice(0, 500).join('');
+    const interests = (discover.interests ?? []).map((t) => [...t.trim()].slice(0, 30).join('')).filter(Boolean).slice(0, 10);
+    if (interests.length) d.interests = interests;
+    if (discover.area?.trim()) d.area = [...discover.area.trim()].slice(0, 60).join('');
+    if (discover.photo && /^[0-9a-f]{64}$/.test(discover.photo)) d.photo = discover.photo;
+    p.discover = d;
+  }
   return signEvent(id, { kind: 'profile', created_at: nowSec, content: JSON.stringify(p) });
 }
 
@@ -123,12 +144,13 @@ export function parseProfile(e: CommunityEvent): Profile | null {
   }
 }
 
+/** A post in a channel, or on the author's own timeline when channel is ''. */
 export function postEvent(id: CommunityIdentity, channel: string, text: string, nowSec: number, replyTo?: string): CommunityEvent {
-  if (!CHANNEL_RE.test(channel)) throw new Error('Channel names are lowercase letters, digits and hyphens.');
+  if (channel !== '' && !CHANNEL_RE.test(channel)) throw new Error('Channel names are lowercase letters, digits and hyphens.');
   const t = text.trim();
   if (!t) throw new Error('Write something first.');
   if ([...t].length > MAX_POST_CHARS) throw new Error(`Posts are limited to ${MAX_POST_CHARS} characters.`);
-  return signEvent(id, { kind: 'post', created_at: nowSec, channel, reply_to: replyTo, content: t });
+  return signEvent(id, { kind: 'post', created_at: nowSec, channel: channel || undefined, reply_to: replyTo, content: t });
 }
 
 export function deleteEvent(id: CommunityIdentity, targetId: string, nowSec: number): CommunityEvent {
@@ -154,7 +176,16 @@ function dmAad(sender: string, recipient: string, createdAt: number): Uint8Array
  */
 export interface DmImage { blob: string; key: string; nonce: string }
 
-export interface DmPayload { text: string; images: DmImage[] }
+/** A key to an encrypted group, sent to each member inside a DM. */
+export interface GroupInvite { group: string; name: string; key: string; epoch: number; members: string[] }
+
+export interface DmPayload {
+  text: string;
+  images: DmImage[];
+  /** A Discover like: only the two people can read it, and a match is when both have sent one. */
+  like?: boolean;
+  invite?: GroupInvite;
+}
 
 const isDmImage = (x: any): x is DmImage =>
   x && typeof x.blob === 'string' && /^[0-9a-f]{64}$/.test(x.blob) && typeof x.key === 'string' && typeof x.nonce === 'string';
@@ -165,9 +196,19 @@ export function encryptDm(id: CommunityIdentity, recipient: { pubkey: string; x2
   if (!t && images.length === 0) throw new Error('Write something first.');
   if (images.length > MAX_IMAGES) throw new Error(`Up to ${MAX_IMAGES} photos per message.`);
   if (recipient.pubkey === id.pubkey) throw new Error("You can't message yourself.");
+  return sealDm(id, recipient, images.length ? { text: t, images } : { text: t, images: [] }, nowSec, random);
+}
+
+/** Encrypts any DM payload (text, images, a Discover like, a group invite). */
+export function sealDm(id: CommunityIdentity, recipient: { pubkey: string; x25519: string }, payload: DmPayload, nowSec: number, random: RandomBytes): CommunityEvent {
+  if (recipient.pubkey === id.pubkey) throw new Error("You can't message yourself.");
+  const body: Record<string, unknown> = { text: payload.text };
+  if (payload.images.length) body.images = payload.images;
+  if (payload.like) body.like = true;
+  if (payload.invite) body.invite = payload.invite;
   const nonce = random(24);
   const key = dmKey(id.x25519Priv, recipient.x25519, id.pubkey, recipient.pubkey);
-  const ct = xchacha20poly1305(key, nonce, dmAad(id.pubkey, recipient.pubkey, nowSec)).encrypt(utf8ToBytes(JSON.stringify(images.length ? { text: t, images } : { text: t })));
+  const ct = xchacha20poly1305(key, nonce, dmAad(id.pubkey, recipient.pubkey, nowSec)).encrypt(utf8ToBytes(JSON.stringify(body)));
   const content = JSON.stringify({ v: 1, nonce: b64urlEncode(nonce), ciphertext: b64urlEncode(ct) });
   if (content.length > 16 << 10) throw new Error('That message is too long.');
   return signEvent(id, { kind: 'dm', created_at: nowSec, recipient: recipient.pubkey, content });
@@ -191,10 +232,17 @@ export function decryptDmPayload(id: CommunityIdentity, e: CommunityEvent, peerX
     if (env.v !== 1) return null;
     const key = dmKey(id.x25519Priv, peerX25519, e.pubkey, e.recipient);
     const pt = xchacha20poly1305(key, b64urlDecode(env.nonce), dmAad(e.pubkey, e.recipient, e.created_at)).decrypt(b64urlDecode(env.ciphertext));
-    const msg = JSON.parse(new TextDecoder().decode(pt)) as { text?: string; images?: unknown };
+    const msg = JSON.parse(new TextDecoder().decode(pt)) as { text?: string; images?: unknown; like?: unknown; invite?: any };
     if (typeof msg.text !== 'string') return null;
     const images = Array.isArray(msg.images) ? msg.images.filter(isDmImage).slice(0, MAX_IMAGES) : [];
-    return { text: msg.text, images };
+    const out: DmPayload = { text: msg.text, images };
+    if (msg.like === true) out.like = true;
+    const inv = msg.invite;
+    if (inv && typeof inv.group === 'string' && /^g[0-9a-f]{30}$/.test(inv.group) && typeof inv.key === 'string' && typeof inv.name === 'string'
+      && Number.isInteger(inv.epoch) && Array.isArray(inv.members) && inv.members.every((m: unknown) => typeof m === 'string')) {
+      out.invite = { group: inv.group, name: inv.name.slice(0, 60), key: inv.key, epoch: inv.epoch, members: inv.members.slice(0, 256) };
+    }
+    return out;
   } catch {
     return null;
   }

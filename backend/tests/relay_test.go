@@ -298,7 +298,7 @@ func TestIndependentRelayFederatesAndServesSocialAPI(t *testing.T) {
 	if code, _ := c.do("PUT", path, img, h); code != 403 {
 		t.Fatalf("upload without proof of work: %d", code)
 	}
-	h["X-Collective-Pow"] = cp.MinePow(hash, testPowBits+2)
+	h["X-Collective-Pow"] = cp.MinePow(hash, testPowBits)
 	if code, _ := c.do("PUT", path, []byte("other bytes"), h); code != 400 {
 		t.Fatalf("upload with mismatched body: %d", code)
 	}
