@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react';
 
 export interface GlobeNode { lat: number; lon: number; label: string; size?: number }
 
-export function Globe({ nodes, pulse }: { nodes: GlobeNode[]; pulse: number }) {
+export function Globe({ nodes, pulse, light = false }: { nodes: GlobeNode[]; pulse: number; light?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const state = useRef({ nodes, pulse, bump: 0 });
   state.current.nodes = nodes;
@@ -30,9 +30,9 @@ export function Globe({ nodes, pulse }: { nodes: GlobeNode[]; pulse: number }) {
       return out;
     };
     const globe = createGlobe(cv, {
-      devicePixelRatio: dpr, width: width * dpr, height: width * dpr, phi, theta: 0.28, dark: 1, diffuse: 1.25,
-      mapSamples: 20000, mapBrightness: 5.5, mapBaseBrightness: 0.04,
-      baseColor: [0.16, 0.2, 0.36], markerColor: [0.3, 0.95, 1], glowColor: [0.42, 0.32, 0.9],
+      devicePixelRatio: dpr, width: width * dpr, height: width * dpr, phi, theta: 0.28, dark: light ? 0 : 1, diffuse: light ? 1.6 : 1.25,
+      mapSamples: 20000, mapBrightness: light ? 2.2 : 5.5, mapBaseBrightness: light ? 0 : 0.04,
+      baseColor: light ? [0.97, 0.97, 1] : [0.16, 0.2, 0.36], markerColor: light ? [0, 0.58, 0.96] : [0.3, 0.95, 1], glowColor: light ? [0.88, 0.86, 1] : [0.42, 0.32, 0.9],
       markers: markers(), arcs: arcs(), arcColor: [1, 0.37, 0.82], arcWidth: 0.6, arcHeight: 0.35, markerElevation: 0.02,
       opacity: 0.92,
     });
@@ -57,7 +57,7 @@ export function Globe({ nodes, pulse }: { nodes: GlobeNode[]; pulse: number }) {
       globe.destroy();
       window.removeEventListener('resize', onResize);
     };
-  }, []);
+  }, [light]);
 
   return (
     <canvas ref={ref} aria-label="Globe showing the relays that publish a location"

@@ -17,6 +17,7 @@ import { COORDINATOR } from '@/lib/api';
 import { REPO, GlobeHero } from '@/lib/fx';
 import { AuthCard, RecoveryCode, Wordmark } from '@/lib/auth';
 import { Icon, IconName } from '@/lib/icons';
+import { ThemeSwitch, useTheme } from '@/lib/theme';
 import { Avatar, Img, Modal, RichText, ago, errText, nameOf, toJpeg, useInterval } from '@/lib/communityUi';
 import { EditInterests, MarketView, PayRequest, WalletView } from '@/lib/communityViews';
 
@@ -77,6 +78,35 @@ function Composer({ placeholder, onSend, maxPhotos = 4, compact }: {
   );
 }
 
+/** The YouTube video a post links to, if any (watch, shorts or youtu.be links). */
+function youtubeId(text: string): string | null {
+  const m = text.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^\s]*&)?v=|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+
+/**
+ * A video post: the thumbnail the author attached, with a play button.
+ * Nothing loads from YouTube until the person presses play; then the
+ * privacy-enhanced player (youtube-nocookie.com) is embedded.
+ */
+function VideoCard({ id, thumb, social, title }: { id: string; thumb?: string; social: SocialClient; title: string }) {
+  const [play, setPlay] = useState(false);
+  if (play) {
+    return (
+      <div className="ig-video">
+        <iframe src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`} title={title} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />
+      </div>
+    );
+  }
+  return (
+    <button className="ig-video" onClick={() => setPlay(true)} aria-label={`Play video: ${title}`}>
+      {thumb ? <Img load={() => social.image(thumb)} alt="" /> : <div className="ig-video-blank" />}
+      <span className="play" aria-hidden>▶</span>
+      <span className="src">Plays from YouTube</span>
+    </button>
+  );
+}
+
 function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
   item: FeedItem; stats?: Stats; social: SocialClient; onPerson: (k: string) => void; onTag: (t: string) => void;
   onChanged: () => void; toast: (s: string) => void;
@@ -92,6 +122,7 @@ function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
   const like = () => act(() => (stats?.my_reaction ? social.remove(stats.my_reaction) : social.like(shown.event.id)));
   const name = nameOf(shown.author);
   const reply = () => create.open({ id: shown.event.id, name });
+  const yt = youtubeId(body.text);
   return (
     <article className="ig-post">
       {item.original ? <div className="ig-repost"><Icon name="repost" size={14} /> {nameOf(item.author)} reposted{item.event.content ? ` · “${item.event.content}”` : ''}</div> : null}
@@ -106,8 +137,8 @@ function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
         </div>
         {item.mine && !item.original ? <button className="ig-icon" aria-label="Delete post" onClick={() => { if (confirm('Delete this post from every relay that receives the deletion?')) void act(() => social.remove(item.event.id), 'Deleted'); }}><Icon name="trash" size={20} /></button> : null}
       </div>
-      {!body.images.length && body.text ? <div className="ig-text"><RichText text={body.text} onTag={onTag} /></div> : null}
-      {body.images.length ? (
+      {!body.images.length && !yt && body.text ? <div className="ig-text"><RichText text={body.text} onTag={onTag} /></div> : null}
+      {yt ? <VideoCard id={yt} thumb={body.images[0]} social={social} title={body.text.split('\n')[0]} /> : body.images.length ? (
         <>
           <div className="ig-media" onDoubleClick={() => { if (!stats?.my_reaction) void like(); }}
             onScroll={(e) => setSlide(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
@@ -124,7 +155,7 @@ function PostCard({ item, stats, social, onPerson, onTag, onChanged, toast }: {
         {stats?.reposts ? <span style={{ color: 'var(--fx-faint)', fontSize: 13 }}>{stats.reposts}</span> : null}
       </div>
       <div className="ig-likes">{hearts === 1 ? '1 like' : `${hearts} likes`}</div>
-      {body.images.length && body.text ? <div className="ig-cap"><b onClick={() => onPerson(shown.author.pubkey)}>{name}</b><RichText text={body.text} onTag={onTag} /></div> : null}
+      {(body.images.length || yt) && body.text ? <div className="ig-cap"><b onClick={() => onPerson(shown.author.pubkey)}>{name}</b><RichText text={body.text} onTag={onTag} /></div> : null}
       {stats?.replies ? <button className="ig-more" onClick={reply}>{stats.replies === 1 ? 'View 1 reply' : `View all ${stats.replies} replies`}</button> : null}
     </article>
   );
@@ -633,6 +664,11 @@ function Settings({ social, id, handle, setHandle, onLogout, toast }: {
       <h2 style={{ fontSize: 20, margin: '4px 0 18px' }}>Settings</h2>
       <AccountSettings social={social} id={id} handle={handle} setHandle={setHandle} toast={toast} />
       <div className="ig-set">
+        <h3>Appearance</h3>
+        <p>White or black, or follow your device.</p>
+        <ThemeSwitch />
+      </div>
+      <div className="ig-set">
         <h3>Relays</h3>
         <p>Every post goes to all of these and the app merges what they return. If one goes down or drops you, the others still carry you.</p>
         {relayUrls().map((u) => {
@@ -710,6 +746,7 @@ export default function CommunityPage() {
   const [trending, setTrending] = useState<{ tag: string; posts: number }[]>([]);
   const [creating, setCreating] = useState<{ reply?: { id: string; name: string } } | null>(null);
   const [version, setVersion] = useState(0);
+  const theme = useTheme();
   useEffect(() => { setId(loadIdentity()); setHandleState(loadHandle()); }, []);
   const social = useMemo(() => (id ? makeClient(id) : null), [id]);
   const toast = useCallback((s: string) => { setToastMsg(s); setTimeout(() => setToastMsg((m) => (m === s ? null : m)), 3500); }, []);
@@ -754,6 +791,9 @@ export default function CommunityPage() {
               </button>
             ))}
             <div className="spacer" />
+            <button onClick={() => theme.set(theme.mode === 'dark' ? 'light' : 'dark')} aria-label={theme.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+              <Icon name={theme.mode === 'dark' ? 'sun' : 'moon'} /><span className="lbl">{theme.mode === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+            </button>
             <button className={tab === 'settings' ? 'on' : ''} onClick={() => go('settings')} aria-label="Settings"><Icon name="menu" /><span className="lbl">Settings</span></button>
           </nav>
 

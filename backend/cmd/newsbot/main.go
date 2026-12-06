@@ -10,6 +10,7 @@
 //	NEWSBOT_BOTS      optional JSON file with bots and feeds (default: built-in list)
 //	NEWSBOT_INTERVAL  how often to check feeds (default 15m)
 //	NEWSBOT_PER_FEED  most new headlines per feed per check (default 5)
+//	NEWSBOT_IMAGES    "off" posts text only (default: attach the feed's picture)
 package main
 
 import (
@@ -80,7 +81,7 @@ func run() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	r := &newsbot.Runner{Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf}
+	r := &newsbot.Runner{Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf, NoImages: os.Getenv("NEWSBOT_IMAGES") == "off"}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {

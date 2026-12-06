@@ -1,0 +1,13 @@
+{
+  "event": {
+    "id": "10e913172c097defa9b5ca80320d1557fdd04602b6dd1944c5bca6e9883c98ba",
+    "pubkey": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+    "created_at": 1796544519,
+    "kind": "account",
+    "channel": "gobot",
+    "content": "{\"v\":1,\"password\":{\"kdf\":\"scrypt\",\"N\":32768,\"r\":8,\"p\":1,\"salt\":\"5jF81iYKX3UrsZtsThvpBw\",\"nonce\":\"EbbUs9zRwXOSRaYmOahmIVLchSdvB1x6\",\"ct\":\"SVCCpCyoYwB9iZ2_7PZy65VaMCcZDUrcKDMMnvn--sXLnfyoUX_tNthzol5CIWyqHf6A2m-N74scfd2X0kjiq_sauZuVbRdt-6UEIgFWDAiqN89J3YmcOsBoOn8_1G9Qe3Gtc1MkWIx2_eQTe_8IeXoekcUopceD6zf7Ly8cMl1L\"},\"recovery\":{\"kdf\":\"hkdf-sha256\",\"salt\":\"HTJk7-nYdSId5sD5ZdGd5A\",\"nonce\":\"1pgwoXGrnJl18AVqyAkjFVdADGYpsoby\",\"ct\":\"60jxI5L1xgxijNPWbuio7I-0CQ5al9Zw7BN3Zaxw8QdxGIV1ClJaANZnBeBw6zCXtJ7z7_2uNDIPpKBeEOra_-K_LqPA_AAeRjz-Vwyu-geLmkDBpwUkLx1v80s85wzjVUl2aNYszWuTNu81AZJG_p5zZc-QcACB9sPQNpo_xHxd\"}}",
+    "sig": "opXUGnqMuNUXSl2xnB4T9SjqJQCihOhzqfalv0k9tnqgcHTuGpmOtYH0tzABbJyHstPwyt4WzcrtSNjZQJPZAA"
+  },
+  "password": "go side password",
+  "recovery_code": "GRZ0XYMZNPTHM10ZQJ3M4Y3RRQPFM1Q4"
+}

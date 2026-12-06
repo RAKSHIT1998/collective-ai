@@ -1,9 +1,13 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -101,5 +105,111 @@ func TestNewsbotPostsHeadlinesOnceAsABot(t *testing.T) {
 	// Keys stay on the bot's machine, readable only by its owner.
 	if st, err := os.Stat(dir + "/newsbot-world.key"); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("key file: %v %v", st, err)
+	}
+}
+
+// Photos and videos: feed pictures are downloaded, shrunk and uploaded to
+// the relay as images; YouTube-style entries post their thumbnail and the
+// video link; each bot claims its username with an account event.
+func TestNewsbotPostsPhotosVideosAndClaimsUsernames(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	var pic bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 2400, 1600)) // bigger than the bot keeps
+	for y := 0; y < 1600; y++ {
+		for x := 0; x < 2400; x++ {
+			img.Set(x, y, color.RGBA{uint8(x / 10), uint8(y / 7), 180, 255})
+		}
+	}
+	_ = png.Encode(&pic, img)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pic.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pic.Bytes())
+		case "/not-image":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, "<html>")
+		case "/photos":
+			fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Pics</title>
+<item><title>Aurora over the fjord</title><link>https://pics.example/aurora</link><guid>p1</guid><pubDate>%s</pubDate>
+<media:content url="%s/pic.png" medium="image" width="2400"/></item>
+<item><title>Broken picture</title><link>https://pics.example/broken</link><guid>p2</guid><pubDate>%s</pubDate>
+<enclosure url="%s/not-image" type="image/jpeg"/></item></channel></rss>`, now.Format(time.RFC1123Z), srv.URL, now.Format(time.RFC1123Z), srv.URL)
+		case "/videos":
+			fmt.Fprintf(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+<entry><id>yt:video:abc123DEF45</id><title>Launch replay</title><link rel="alternate" href="https://www.youtube.com/watch?v=abc123DEF45"/>
+<published>%s</published><media:group><media:title>Launch replay</media:title><media:description>The full launch, start to finish.</media:description>
+<media:thumbnail url="%s/pic.png" width="480" height="360"/></media:group></entry></feed>`, now.Format(time.RFC3339), srv.URL)
+		}
+	}))
+	defer srv.Close()
+
+	svc := &community.Service{DB: openSchema(t, ctx, "newsbot_media")}
+	mux := http.NewServeMux()
+	(&community.RelayAPI{Svc: svc, Name: "media relay", PowBits: testPowBits}).Mount(mux)
+	relay := httptest.NewServer(httpx.RelayCORS(mux))
+	defer relay.Close()
+	dir := t.TempDir()
+	r := &newsbot.Runner{
+		Bots: []newsbot.Bot{
+			{ID: "photos", Handle: "photooftheday", Name: "Photo of the Day 🤖", Feeds: []newsbot.Feed{{URL: srv.URL + "/photos", Source: "Pics", Tags: []string{"photography"}}}},
+			{ID: "videos", Handle: "newsvideos", Name: "News Videos 🤖", Feeds: []newsbot.Feed{{URL: srv.URL + "/videos", Source: "Test channel", Tags: []string{"video"}}}},
+			{ID: "bad", Handle: "admin", Name: "Reserved", Feeds: nil},
+		},
+		Relays: []string{relay.URL}, KeyDir: dir, StateFile: dir + "/posted.json",
+	}
+	n, err := r.RunOnce(ctx)
+	if n != 3 || err == nil || !strings.Contains(err.Error(), "not a valid username") {
+		t.Fatalf("posted %d, err %v (want 3 and the reserved-name error)", n, err)
+	}
+	c := relayClient{t, relay.URL}
+	var posts []cp.Event
+	b, _ := json.Marshal(c.get("/v1/relay/explore")["data"])
+	_ = json.Unmarshal(b, &posts)
+	byTitle := map[string]cp.Event{}
+	for _, p := range posts {
+		byTitle[strings.SplitN(p.Content, "\n", 2)[0]] = p
+	}
+	aurora, video, broken := byTitle["Aurora over the fjord"], byTitle["Launch replay"], byTitle["Broken picture"]
+	if refs := cp.ImageRefs(aurora.Content); len(refs) != 1 {
+		t.Fatalf("photo post has no image: %q", aurora.Content)
+	} else {
+		data, err := svc.GetBlob(ctx, refs[0])
+		if err != nil || len(data) > 500<<10 {
+			t.Fatalf("blob: %d bytes, %v", len(data), err)
+		}
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || format != "jpeg" || cfg.Width != 1080 || cfg.Height != 720 {
+			t.Fatalf("stored image %s %dx%d %v", format, cfg.Width, cfg.Height, err)
+		}
+	}
+	if len(cp.ImageRefs(broken.Content)) != 0 || broken.ID == "" {
+		t.Fatalf("broken picture should post text only: %q", broken.Content)
+	}
+	if !strings.Contains(video.Content, "https://www.youtube.com/watch?v=abc123DEF45") || !strings.Contains(video.Content, "The full launch") || len(cp.ImageRefs(video.Content)) != 1 {
+		t.Fatalf("video post: %q", video.Content)
+	}
+	for _, h := range []string{"photooftheday", "newsvideos"} {
+		acc := c.get("/v1/relay/accounts/" + h)["data"].([]any)
+		if len(acc) != 1 {
+			t.Fatalf("@%s not claimed: %v", h, acc)
+		}
+	}
+	kb, _ := os.ReadFile(dir + "/newsbot-photos.key")
+	if !strings.Contains(string(kb), "account_password") || !strings.Contains(string(kb), "recovery_code") {
+		t.Fatal("bot login not kept in its key file")
+	}
+	// A second run doesn't publish the account again.
+	before := c.get("/v1/relay/accounts/photooftheday")["data"].([]any)[0].(map[string]any)["id"]
+	if _, err := r.RunOnce(ctx); err != nil && !strings.Contains(err.Error(), "not a valid username") {
+		t.Fatal(err)
+	}
+	if got := c.get("/v1/relay/accounts/photooftheday")["data"].([]any); len(got) != 1 || got[0].(map[string]any)["id"] != before {
+		t.Fatal("account republished")
 	}
 }

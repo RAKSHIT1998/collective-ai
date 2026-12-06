@@ -5,6 +5,8 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, GlobeNode } from './globe';
+import { Icon } from './icons';
+import { useTheme } from './theme';
 import { parsePost, parseProfile } from '@core/community';
 import { RelayPool } from '@core/relays';
 import { COORDINATOR } from './api';
@@ -79,9 +81,19 @@ export function Nav({ app }: { app?: boolean }) {
         </> : null}
         <a href={REPO} className="hide-sm" target="_blank" rel="noreferrer">Source</a>
         <Link href="/console" className="hide-sm">Console</Link>
+        <ThemeButton />
         {app ? null : <><Link href="/community">Log in</Link><Link href="/community?signup" className="fx-btn small">Sign up</Link></>}
       </div>
     </nav>
+  );
+}
+
+function ThemeButton() {
+  const t = useTheme();
+  return (
+    <button className="ig-icon" style={{ color: 'var(--fx-text)' }} onClick={() => t.set(t.mode === 'dark' ? 'light' : 'dark')} aria-label={t.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+      <Icon name={t.mode === 'dark' ? 'sun' : 'moon'} size={20} />
+    </button>
   );
 }
 
@@ -186,12 +198,13 @@ export function GlobeHero() {
     [live],
   );
   const a = live?.activity;
+  const theme = useTheme();
   const stat = (v: number | undefined, label: string) => (
     <div className="fx-stat"><b>{v ?? '—'}</b><span>{label}</span></div>
   );
   return (
     <div className="fx-globe-wrap">
-      <Globe nodes={nodes} pulse={a?.public_events_24h ?? 0} />
+      <Globe nodes={nodes} pulse={a?.public_events_24h ?? 0} light={theme.mode === 'light'} />
       <div className="fx-globe-stats">
         {stat(live?.relays.length, 'relays online')}
         {stat(a?.active_people_24h, 'people active today')}

@@ -158,14 +158,22 @@ XChaCha20-Poly1305). It runs on devnet/testnet only; mainnet is switched off
 in code until it has been checked against the official library and audited.
 
 **News bots.** `cmd/newsbot` reads RSS/Atom feeds and posts each new
-headline once, with its link and source, from accounts marked as bots:
+headline once, with its link, source and picture, from accounts marked as
+bots. Eight bots come built in (@worldnews, @technews, @sciencenews,
+@businessnews, @sportsnews, @culturenews, @photooftheday, @newsvideos); each
+claims its username on first run. Pictures are shrunk to 1080 px JPEGs and
+stored on the relays; videos are YouTube links that play only when tapped:
 
 ```bash
 NEWSBOT_RELAYS=http://localhost:8080 go run ./backend/cmd/newsbot run
 ```
 
-Each bot's key is kept in `NEWSBOT_DIR` (mode 0600). `NEWSBOT_BOTS` points
-at a JSON file to choose your own bots and feeds.
+Each bot's key, account password and recovery code are kept in
+`NEWSBOT_DIR` (mode 0600). `NEWSBOT_BOTS` points at a JSON file to choose
+your own bots and feeds; `NEWSBOT_IMAGES=off` posts text only. The machine
+running it must reach the feed hosts, e.g. feeds.bbci.co.uk,
+www.theguardian.com, www.nasa.gov, commons.wikimedia.org,
+upload.wikimedia.org, www.youtube.com and i.ytimg.com.
 
 ### Web console
 

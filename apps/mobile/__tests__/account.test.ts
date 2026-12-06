@@ -95,3 +95,16 @@ describe('accounts', () => {
     await expect(changePassword(relay, newIdentity(random), PW, random)).rejects.toThrow('no username');
   }, 60000);
 });
+
+describe('accounts made by the Go bots', () => {
+  it('open with the same password and recovery code (byte-compatible formats)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fx = require('./fixtures/go-account.json') as { event: CommunityEvent; password: string; recovery_code: string };
+    expect(verifyEvent(fx.event)).toBe(true);
+    const a = await openWithPassword(fx.event, fx.password);
+    expect(a?.pubkey).toBe(fx.event.pubkey);
+    const { openWithRecovery } = await import('../src/core/account');
+    expect(openWithRecovery(fx.event, fx.recovery_code)?.x25519Priv).toBe(a?.x25519Priv);
+    expect(await openWithPassword(fx.event, 'not the password')).toBeNull();
+  }, 30000);
+});

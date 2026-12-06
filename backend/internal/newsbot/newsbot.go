@@ -1,9 +1,10 @@
-// Package newsbot runs automated community accounts that share news
-// headlines. Each bot has its own key (kept in a file on the machine that
+// Package newsbot runs automated community accounts that share news,
+// photos and videos from public feeds. Each bot has its own key (kept in a file on the machine that
 // runs it, never on a relay), publishes a profile marked as a bot, and
 // posts each new headline from its feeds once: the title, a short summary,
-// the source's name and a link to the article. Bots never post full
-// articles; the link sends readers to the publisher.
+// the source's name, a link to the article and, when the feed offers one,
+// its picture (re-encoded smaller). Bots never post full articles or
+// re-upload videos: video posts carry a thumbnail and a link to the video.
 package newsbot
 
 import (
@@ -43,7 +44,8 @@ type Feed struct {
 
 // Bot is one automated account.
 type Bot struct {
-	ID        string   `json:"id"` // key file name, e.g. "world"
+	ID        string   `json:"id"`               // key file name, e.g. "world"
+	Handle    string   `json:"handle,omitempty"` // username claimed for the bot, e.g. "worldnews"
 	Name      string   `json:"name"`
 	About     string   `json:"about"`
 	Interests []string `json:"interests"`
@@ -52,30 +54,55 @@ type Bot struct {
 
 // DefaultBots are public feeds publishers offer for syndication.
 var DefaultBots = []Bot{
-	{ID: "world", Name: "World News 🤖", Interests: []string{"news", "world"},
+	{ID: "world", Handle: "worldnews", Name: "World News 🤖", Interests: []string{"news", "world"},
 		About: "Automated account: world headlines from public news feeds, with a link to each source. Not written or checked by people.",
 		Feeds: []Feed{
 			{URL: "https://feeds.bbci.co.uk/news/world/rss.xml", Source: "BBC News", Tags: []string{"news", "world"}},
 			{URL: "https://www.theguardian.com/world/rss", Source: "The Guardian", Tags: []string{"news", "world"}},
 		}},
-	{ID: "tech", Name: "Tech News 🤖", Interests: []string{"tech", "ai"},
+	{ID: "tech", Handle: "technews", Name: "Tech News 🤖", Interests: []string{"tech", "ai"},
 		About: "Automated account: technology headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://feeds.arstechnica.com/arstechnica/index", Source: "Ars Technica", Tags: []string{"tech"}},
 			{URL: "https://hnrss.org/frontpage", Source: "Hacker News", Tags: []string{"tech"}},
 			{URL: "https://feeds.bbci.co.uk/news/technology/rss.xml", Source: "BBC News", Tags: []string{"tech"}},
 		}},
-	{ID: "science", Name: "Science News 🤖", Interests: []string{"science"},
+	{ID: "science", Handle: "sciencenews", Name: "Science News 🤖", Interests: []string{"science", "space"},
 		About: "Automated account: science headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://www.sciencedaily.com/rss/all.xml", Source: "ScienceDaily", Tags: []string{"science"}},
 			{URL: "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", Source: "BBC News", Tags: []string{"science"}},
 		}},
-	{ID: "business", Name: "Business News 🤖", Interests: []string{"business", "finance"},
+	{ID: "business", Handle: "businessnews", Name: "Business News 🤖", Interests: []string{"business", "finance"},
 		About: "Automated account: business headlines from public feeds, with a link to each source.",
 		Feeds: []Feed{
 			{URL: "https://feeds.bbci.co.uk/news/business/rss.xml", Source: "BBC News", Tags: []string{"business"}},
 			{URL: "https://www.theguardian.com/business/rss", Source: "The Guardian", Tags: []string{"business"}},
+		}},
+	{ID: "sports", Handle: "sportsnews", Name: "Sports 🤖", Interests: []string{"sports", "football", "cricket"},
+		About: "Automated account: sports headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://feeds.bbci.co.uk/sport/rss.xml", Source: "BBC Sport", Tags: []string{"sports"}},
+			{URL: "https://www.theguardian.com/sport/rss", Source: "The Guardian", Tags: []string{"sports"}},
+		}},
+	{ID: "culture", Handle: "culturenews", Name: "Culture & Entertainment 🤖", Interests: []string{"movies", "music", "art"},
+		About: "Automated account: film, music and arts headlines from public feeds, with a link to each source.",
+		Feeds: []Feed{
+			{URL: "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", Source: "BBC News", Tags: []string{"culture"}},
+			{URL: "https://www.theguardian.com/culture/rss", Source: "The Guardian", Tags: []string{"culture"}},
+		}},
+	{ID: "photos", Handle: "photooftheday", Name: "Photo of the Day 🤖", Interests: []string{"photography", "space", "art"},
+		About: "Automated account: pictures of the day from NASA and Wikimedia Commons, with credit and a link to each.",
+		Feeds: []Feed{
+			{URL: "https://www.nasa.gov/feeds/iotd-feed/", Source: "NASA Image of the Day", Tags: []string{"photography", "space"}},
+			{URL: "https://commons.wikimedia.org/w/api.php?action=featuredfeed&feed=potd&feedformat=rss&language=en", Source: "Wikimedia Commons", Tags: []string{"photography"}},
+		}},
+	{ID: "videos", Handle: "newsvideos", Name: "News Videos 🤖", Interests: []string{"news", "science", "space"},
+		About: "Automated account: new videos from public YouTube channels of news and science publishers. Shows the thumbnail and a link; the video plays from YouTube.",
+		Feeds: []Feed{
+			{URL: "https://www.youtube.com/feeds/videos.xml?channel_id=UC16niRr50-MSBwiO3YDb3RA", Source: "BBC News on YouTube", Tags: []string{"video", "news"}},
+			{URL: "https://www.youtube.com/feeds/videos.xml?channel_id=UCNye-wNBqNL5ZzHSJj3l8Bg", Source: "Al Jazeera English on YouTube", Tags: []string{"video", "news"}},
+			{URL: "https://www.youtube.com/feeds/videos.xml?channel_id=UCLA_DiR1FfKNvjuUpBHmylQ", Source: "NASA on YouTube", Tags: []string{"video", "space"}},
 		}},
 }
 
@@ -85,6 +112,7 @@ type Item struct {
 	Title     string
 	Link      string
 	Summary   string
+	Image     string // picture URL offered by the feed, if any
 	Published time.Time
 }
 
@@ -95,7 +123,8 @@ type Runner struct {
 	KeyDir    string   // where each bot's key file lives
 	StateFile string   // headlines already posted
 	MaxAge    time.Duration
-	PerFeed   int // most new headlines posted per feed per run
+	PerFeed   int  // most new headlines posted per feed per run
+	NoImages  bool // post text only (saves the bots' storage quota on relays)
 	HTTP      *http.Client
 	Now       func() time.Time
 	Log       func(format string, args ...any)
@@ -121,40 +150,50 @@ func (r *Runner) logf(f string, a ...any) {
 type keys struct {
 	Seed   []byte `json:"ed25519_seed"`
 	X25519 []byte `json:"x25519_private"`
+	// The bot's account login, in case its operator wants to use the
+	// account from an app. Kept only in this file (mode 0600).
+	AccountPassword string `json:"account_password,omitempty"`
+	RecoveryCode    string `json:"recovery_code,omitempty"`
 }
 
-func (r *Runner) loadKeys(id string) (ed25519.PrivateKey, []byte, error) {
-	path := r.KeyDir + "/newsbot-" + id + ".key"
+func (r *Runner) keyPath(id string) string { return r.KeyDir + "/newsbot-" + id + ".key" }
+
+func (r *Runner) saveKeys(id string, k *keys) error {
+	b, _ := json.Marshal(k)
+	if err := os.MkdirAll(r.KeyDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(r.keyPath(id), b, 0o600)
+}
+
+func (r *Runner) loadKeys(id string) (ed25519.PrivateKey, []byte, *keys, error) {
+	path := r.keyPath(id)
 	var k keys
 	b, err := os.ReadFile(path)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(b, &k); err != nil || len(k.Seed) != ed25519.SeedSize || len(k.X25519) != 32 {
-			return nil, nil, fmt.Errorf("%s is not a newsbot key file", path)
+			return nil, nil, nil, fmt.Errorf("%s is not a newsbot key file", path)
 		}
 	case errors.Is(err, os.ErrNotExist):
 		k.Seed, k.X25519 = make([]byte, ed25519.SeedSize), make([]byte, 32)
 		if _, err := rand.Read(k.Seed); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if _, err := rand.Read(k.X25519); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		b, _ = json.Marshal(k)
-		if err := os.MkdirAll(r.KeyDir, 0o700); err != nil {
-			return nil, nil, err
-		}
-		if err := os.WriteFile(path, b, 0o600); err != nil {
-			return nil, nil, err
+		if err := r.saveKeys(id, &k); err != nil {
+			return nil, nil, nil, err
 		}
 	default:
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	pub, err := curve25519.X25519(k.X25519, curve25519.Basepoint)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return ed25519.NewKeyFromSeed(k.Seed), pub, nil
+	return ed25519.NewKeyFromSeed(k.Seed), pub, &k, nil
 }
 
 func (r *Runner) loadState() {
@@ -200,7 +239,7 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 	posted := 0
 	var errs []error
 	for _, b := range r.Bots {
-		priv, x, err := r.loadKeys(b.ID)
+		priv, x, k, err := r.loadKeys(b.ID)
 		if err != nil {
 			return posted, err
 		}
@@ -208,6 +247,9 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 		if err := r.publish(ctx, cp.Sign(priv, cp.Event{Kind: cp.KindProfile, CreatedAt: r.now().Unix(), Content: string(prof)})); err != nil {
 			errs = append(errs, fmt.Errorf("%s profile: %w", b.ID, err))
 			continue
+		}
+		if err := r.ensureAccount(ctx, b, priv, k); err != nil {
+			errs = append(errs, err)
 		}
 		for _, f := range b.Feeds {
 			items, err := r.fetch(ctx, f.URL)
@@ -228,7 +270,18 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 					r.seen[key] = r.now().Unix() // too old: never post it
 					continue
 				}
-				ev := cp.Sign(priv, cp.Event{Kind: cp.KindPost, CreatedAt: r.now().Unix(), Content: FormatPost(it, f)})
+				var imgs []string
+				if it.Image != "" && !r.NoImages {
+					// A missing picture never blocks the headline.
+					if data, err := r.fetchImage(ctx, it.Image); err != nil {
+						r.logf("newsbot: %s image skipped: %v", b.ID, err)
+					} else if h, err := r.upload(ctx, priv, data); err != nil {
+						r.logf("newsbot: %s image upload: %v", b.ID, err)
+					} else {
+						imgs = append(imgs, h)
+					}
+				}
+				ev := cp.Sign(priv, cp.Event{Kind: cp.KindPost, CreatedAt: r.now().Unix(), Content: FormatPost(it, f, imgs...)})
 				if err := r.publish(ctx, ev); err != nil {
 					errs = append(errs, fmt.Errorf("%s post: %w", b.ID, err))
 					break
@@ -318,8 +371,9 @@ func cut(s string, n int) string {
 	return string(r) + "…"
 }
 
-// FormatPost is the text of a headline post.
-func FormatPost(it Item, f Feed) string {
+// FormatPost is the text of a headline post, with image tokens for
+// pictures already uploaded to the relays.
+func FormatPost(it Item, f Feed, images ...string) string {
 	var b strings.Builder
 	b.WriteString(cut(clean(it.Title), 200))
 	if s := clean(it.Summary); s != "" && s != clean(it.Title) {
@@ -334,10 +388,16 @@ func FormatPost(it Item, f Feed) string {
 			b.WriteString(" #" + t)
 		}
 	}
-	return cut(b.String(), cp.MaxPostChars)
+	var tokens strings.Builder
+	for _, h := range images {
+		tokens.WriteString("{{image:" + h + "}}")
+	}
+	return cut(b.String(), cp.MaxPostChars-tokens.Len()-1) + tokens.String()
 }
 
 // ---------------------------------------------------------------- feeds
+
+const userAgent = "CollectiveNewsBot/1.1 (+https://github.com/RAKSHIT1998/collective-ai)"
 
 type rssDoc struct {
 	Items []struct {
@@ -347,6 +407,13 @@ type rssDoc struct {
 		Description string `xml:"description"`
 		PubDate     string `xml:"pubDate"`
 		Date        string `xml:"http://purl.org/dc/elements/1.1/ date"`
+		Encoded     string `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
+		Enclosures  []struct {
+			URL  string `xml:"url,attr"`
+			Type string `xml:"type,attr"`
+		} `xml:"enclosure"`
+		Media  []mediaRef `xml:"http://search.yahoo.com/mrss/ content"`
+		Thumbs []mediaRef `xml:"http://search.yahoo.com/mrss/ thumbnail"`
 	} `xml:"channel>item"`
 }
 
@@ -361,8 +428,38 @@ type atomDoc struct {
 		Links   []struct {
 			Href string `xml:"href,attr"`
 			Rel  string `xml:"rel,attr"`
+			Type string `xml:"type,attr"`
 		} `xml:"link"`
+		Group struct {
+			Description string     `xml:"http://search.yahoo.com/mrss/ description"`
+			Thumbs      []mediaRef `xml:"http://search.yahoo.com/mrss/ thumbnail"`
+			Media       []mediaRef `xml:"http://search.yahoo.com/mrss/ content"`
+		} `xml:"http://search.yahoo.com/mrss/ group"`
+		Thumbs []mediaRef `xml:"http://search.yahoo.com/mrss/ thumbnail"`
 	} `xml:"entry"`
+}
+
+type mediaRef struct {
+	URL    string `xml:"url,attr"`
+	Medium string `xml:"medium,attr"`
+	Type   string `xml:"type,attr"`
+	Width  int    `xml:"width,attr"`
+}
+
+// bestMedia picks the widest image among media:content and media:thumbnail.
+func bestMedia(refs ...[]mediaRef) string {
+	best, bw := "", -1
+	for _, list := range refs {
+		for _, m := range list {
+			if m.URL == "" || (m.Medium != "" && m.Medium != "image") || (m.Type != "" && !strings.HasPrefix(m.Type, "image/")) {
+				continue
+			}
+			if m.Width > bw {
+				best, bw = m.URL, m.Width
+			}
+		}
+	}
+	return best
 }
 
 var dateLayouts = []string{time.RFC1123Z, time.RFC1123, time.RFC3339, "Mon, 2 Jan 2006 15:04:05 -0700", "Mon, 2 Jan 2006 15:04:05 MST", "2006-01-02T15:04:05Z07:00"}
@@ -396,7 +493,15 @@ func ParseFeed(body []byte) ([]Item, error) {
 			if d == "" {
 				d = i.Date
 			}
-			items = append(items, Item{GUID: strings.TrimSpace(i.GUID), Title: i.Title, Link: safeLink(i.Link), Summary: i.Description, Published: parseDate(d)})
+			enc := ""
+			for _, e := range i.Enclosures {
+				if strings.HasPrefix(e.Type, "image/") {
+					enc = e.URL
+					break
+				}
+			}
+			img := firstImage(bestMedia(i.Media, i.Thumbs), enc, imgInHTML(i.Description), imgInHTML(i.Encoded))
+			items = append(items, Item{GUID: strings.TrimSpace(i.GUID), Title: i.Title, Link: safeLink(i.Link), Summary: i.Description, Image: img, Published: parseDate(d)})
 		}
 		return items, nil
 	}
@@ -405,22 +510,28 @@ func ParseFeed(body []byte) ([]Item, error) {
 		return nil, fmt.Errorf("not RSS or Atom: %w", err)
 	}
 	for _, e := range atom.Entries {
-		link := ""
+		link, enc := "", ""
 		for _, l := range e.Links {
-			if l.Rel == "" || l.Rel == "alternate" {
+			if (l.Rel == "" || l.Rel == "alternate") && link == "" {
 				link = safeLink(l.Href)
-				break
+			}
+			if l.Rel == "enclosure" && strings.HasPrefix(l.Type, "image/") && enc == "" {
+				enc = l.Href
 			}
 		}
 		sum := e.Summary
 		if sum == "" {
 			sum = e.Content
 		}
+		if sum == "" {
+			sum = e.Group.Description // YouTube puts the description here
+		}
+		img := firstImage(bestMedia(e.Group.Media, e.Group.Thumbs, e.Thumbs), enc, imgInHTML(e.Content), imgInHTML(e.Summary))
 		d := e.Pub
 		if d == "" {
 			d = e.Updated
 		}
-		items = append(items, Item{GUID: e.ID, Title: e.Title, Link: link, Summary: sum, Published: parseDate(d)})
+		items = append(items, Item{GUID: e.ID, Title: e.Title, Link: link, Summary: sum, Image: img, Published: parseDate(d)})
 	}
 	return items, nil
 }
@@ -430,7 +541,7 @@ func (r *Runner) fetch(ctx context.Context, u string) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "CollectiveNewsBot/1.0 (+https://github.com/RAKSHIT1998/collective-ai)")
+	req.Header.Set("User-Agent", userAgent)
 	res, err := r.client().Do(req)
 	if err != nil {
 		return nil, err
@@ -494,23 +605,6 @@ func (r *Runner) publish(ctx context.Context, ev cp.Event) error {
 }
 
 func (r *Runner) powBits(ctx context.Context, base string) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", base+"/v1/relay/info", nil)
-	if err != nil {
-		return 0, err
-	}
-	res, err := r.client().Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer res.Body.Close()
-	var info struct {
-		PowBits int `json:"pow_bits"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&info); err != nil {
-		return 0, fmt.Errorf("%s info: %w", base, err)
-	}
-	if info.PowBits > 24 {
-		return 0, fmt.Errorf("%s asks for %d bits of proof of work", base, info.PowBits)
-	}
-	return info.PowBits, nil
+	info, err := r.info(ctx, base)
+	return info.PowBits, err
 }
