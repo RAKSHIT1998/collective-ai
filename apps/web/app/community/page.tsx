@@ -324,13 +324,18 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
   const [username, setUsername] = useState<string | null>(me ? handle : null);
   const [view, setView] = useState<'grid' | 'posts'>('posts');
   const [edit, setEdit] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  // Each part loads on its own, so a slow or failing request (a relay waking
+  // up, say) doesn't hold up the rest or leave the page on "Loading…".
   const load = useCallback(async () => {
-    await social.loadProfiles([pubkey], true);
-    setAuthor(social.author(pubkey));
-    setCounts(await social.followers(pubkey).catch(() => null));
-    if (!me) setFollowing((await social.myFollowing()).includes(pubkey));
-    if (!me) setUsername((await accountOf(social.pool, pubkey).catch(() => null))?.channel ?? null);
-    setItems(await social.postsBy(pubkey).catch(() => []));
+    setLoadErr(null);
+    await Promise.allSettled([
+      social.loadProfiles([pubkey], true).then(() => setAuthor(social.author(pubkey))),
+      social.followers(pubkey).then(setCounts),
+      me ? null : social.myFollowing().then((f) => setFollowing(f.includes(pubkey))),
+      me ? null : accountOf(social.pool, pubkey).then((a) => setUsername(a?.channel ?? null)),
+      social.postsBy(pubkey).then(setItems, (e) => { setItems((cur) => cur ?? []); setLoadErr(errText(e)); }),
+    ]);
   }, [social, pubkey, me]);
   useEffect(() => { void load(); }, [load]);
   const photos = (items ?? []).filter((i) => !i.original).flatMap((i) => parsePost(i.event.content).images);
@@ -338,17 +343,18 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
   return (
     <div className="fx-feed">
       <div className="ig-prof">
-        <div style={{ display: 'grid', placeItems: 'center' }}><div className="ring" style={{ padding: 3, borderRadius: '50%' }}><Avatar a={author} size={140} /></div></div>
+        <div className="pfp"><div className="ring" style={{ padding: 3, borderRadius: '50%' }}><Avatar a={author} size={140} /></div></div>
         <div style={{ minWidth: 0 }}>
           <div className="top">
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{username ? username : nameOf(author)}</span>
             {p?.bot ? <span className="fx-bot">Automated</span> : null}
             {me ? <>
+              <button className="ig-icon" style={{ marginLeft: 'auto' }} onClick={onSettings} aria-label="Settings"><Icon name="menu" /></button>
+              <span style={{ flexBasis: '100%', height: 0 }} aria-hidden />
               <button className="fx-btn small ghost" onClick={() => setEdit(true)}>Edit profile</button>
               <button className="fx-btn small ghost" onClick={() => setEditInterests(true)}>Interests</button>
               {username ? <button className="fx-btn small" onClick={async () => { const m = await shareLink(inviteUrl(username), 'Join me on Collective'); if (m) toast(m === 'Link copied' ? 'Invite link copied: friends who join with it follow you' : m); }}>Invite friends</button> : null}
               <button className="ig-icon" onClick={async () => { const m = await shareLink(profileUrl(username ?? pubkey), `${nameOf(author)} on Collective`); if (m) toast(m); }} aria-label="Share profile"><Icon name="share" /></button>
-              <button className="ig-icon" onClick={onSettings} aria-label="Settings"><Icon name="menu" /></button>
             </> : <>
               <button className={`fx-btn small ${following ? 'ghost' : ''}`} onClick={async () => {
                 try { await social.setFollowing(pubkey, !following); setFollowing(!following); toast(following ? 'Unfollowed' : 'Following: their posts are in your timeline'); setCounts(await social.followers(pubkey).catch(() => counts)); } catch (e) { toast(errText(e)); }
@@ -375,7 +381,12 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
         <button className={view === 'posts' ? 'on' : ''} onClick={() => setView('posts')}>Posts</button>
         <button className={view === 'grid' ? 'on' : ''} onClick={() => setView('grid')}>Photos</button>
       </div>
-      {items === null ? <div className="ig-empty">Loading…</div> : view === 'grid' ? (
+      {loadErr ? (
+        <div className="ig-empty"><b>Couldn’t load posts</b>
+          <div>The relays didn’t answer ({loadErr}). A relay that was asleep takes about a minute to wake up.</div>
+          <div><button className="fx-btn small" style={{ marginTop: 14 }} onClick={() => { setItems(null); void load(); }}>Retry</button></div>
+        </div>
+      ) : items === null ? <div className="ig-empty">Loading…</div> : view === 'grid' ? (
         photos.length ? <div className="ig-grid">{photos.map((h) => <Img key={h} load={() => social.image(h)} alt="Photo" />)}</div>
           : <div className="ig-empty"><b>No photos yet</b>{me ? 'Share your first photo with Create.' : ''}</div>
       ) : items.length ? items.map((i) => (

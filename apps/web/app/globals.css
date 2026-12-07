@@ -387,13 +387,17 @@ label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px
   .ig-tabbar button { background: none; border: 0; color: var(--fx-text); padding: 10px; cursor: pointer; }
   .ig-main { padding: 12px 0 70px; }
   .ig-col { padding: 0 12px; }
-  .ig-prof { grid-template-columns: 86px minmax(0, 1fr); gap: 20px; }
+  .ig-prof { grid-template-columns: 86px minmax(0, 1fr); gap: 16px; align-items: start; }
+  /* The avatar shrinks to its column on phones instead of covering the text. */
+  .ig-prof .pfp .fx-av { width: 78px !important; height: 78px !important; font-size: 33px !important; }
+  .ig-prof .top { font-size: 18px; gap: 8px; }
   .ig-prof .counts { gap: 18px; font-size: 14px; }
   .ig-auth-page { grid-template-columns: 1fr; }
   .ig-auth-page .ig-globe { display: none; }
   .ig-card { border: 0; padding: 20px 24px; }
   .ig-switch { border: 0; }
 }
+.ig-prof .pfp { display: grid; place-items: center; min-width: 0; }
 .ig-prof .ring { background: linear-gradient(45deg, #4df3ff, #a77bff 50%, #ff5fd2); }
 .ig-prof .ring > div { border: 4px solid var(--ig-bg); }
 /* clean landing: same palette as the app */
