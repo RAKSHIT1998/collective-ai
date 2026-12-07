@@ -134,7 +134,7 @@ func (a *RelayAPI) info(w http.ResponseWriter, r *http.Request) error {
 		"pow_bits": a.PowBits, "upload_pow_bits": a.PowBits,
 		"max_blob_bytes": MaxBlobBytes, "blob_quota_bytes": UserBlobQuota,
 		"follows_network_moderation": a.Svc.netPub() != nil,
-		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing, cp.KindAccount, cp.KindPrekey, cp.KindPredict, cp.KindBet, cp.KindResolve},
+		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing, cp.KindAccount, cp.KindPrekey, cp.KindPredict, cp.KindBet, cp.KindResolve, cp.KindTrade},
 		"market_categories":          cp.MarketCategories,
 		"predict_categories":         cp.PredictCategories,
 		"peers":                      peers,

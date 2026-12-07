@@ -34,6 +34,10 @@ type coin struct {
 
 var dailyCoins = []coin{{"bitcoin", "Bitcoin", 100}, {"ethereum", "Ethereum", 10}}
 
+// botLiquidity is the market maker's liquidity for the bot's questions:
+// about 300 points moves a 50% price to 73%.
+const botLiquidity = 300
+
 // The "beats" question of the day.
 var dailyPair = [2]coin{{ID: "solana", Name: "Solana"}, {ID: "ethereum", Name: "Ethereum"}}
 
@@ -232,8 +236,8 @@ func DailyQuestions(now time.Time, price map[string]float64) []cp.Prediction {
 		line := math.Round(price[c.ID]/c.Step) * c.Step
 		qs = append(qs, cp.Prediction{
 			Q:      fmt.Sprintf("Will %s be above %s at 00:00 UTC on %s?", c.Name, usd(line), when),
-			Closes: closes, Resolves: resolves,
-			Rule: fmt.Sprintf("Yes if CoinGecko's %s/USD price nearest to 00:00 UTC on %s (within 15 minutes) is above %s; Coinbase's price at that time if CoinGecko is unavailable. Bets close at 18:00 UTC. Answered automatically by @%s; void if no price is published.",
+			Closes: closes, Resolves: resolves, Market: "lmsr", B: botLiquidity,
+			Rule: fmt.Sprintf("Yes if CoinGecko's %s/USD price nearest to 00:00 UTC on %s (within 15 minutes) is above %s; Coinbase's price at that time if CoinGecko is unavailable. Trading closes at 18:00 UTC. Answered automatically by @%s; void if no price is published.",
 				c.Name, when, usd(line), PredictBot.Handle),
 			Oracle: &cp.Oracle{Feed: "coingecko", Asset: c.ID, Op: "above", Value: decimal(line)},
 		})
@@ -241,7 +245,7 @@ func DailyQuestions(now time.Time, price map[string]float64) []cp.Prediction {
 	a, b := dailyPair[0], dailyPair[1]
 	qs = append(qs, cp.Prediction{
 		Q:      fmt.Sprintf("Will %s beat %s today? (%% change until 00:00 UTC on %s)", a.Name, b.Name, when),
-		Closes: closes, Resolves: resolves,
+		Closes: closes, Resolves: resolves, Market: "lmsr", B: botLiquidity,
 		Rule: fmt.Sprintf("Yes if %s's USD price rises more (or falls less) than %s's, from the prices when this was asked (%s %s, %s %s) to the prices nearest 00:00 UTC on %s, from CoinGecko (or Coinbase if CoinGecko is unavailable). Answered automatically by @%s.",
 			a.Name, b.Name, a.Name, usd(price[a.ID]), b.Name, usd(price[b.ID]), when, PredictBot.Handle),
 		Oracle: &cp.Oracle{Feed: "coingecko", Asset: a.ID, Op: "beats", Vs: b.ID, AssetStart: decimal(price[a.ID]), VsStart: decimal(price[b.ID])},

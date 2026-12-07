@@ -13,7 +13,7 @@ import {
 import { RelayPool } from './relays';
 import { DeviceState, DeviceStore, PrekeyTarget, isDmV2, liveTargets, newDevice, openDmV2, prekeyEvent, rotate, sealDmV2 } from './forwardSecrecy';
 import { Listing, MarketCategory, MarketItem, listingEvent, parseListing } from './market';
-import { Board, Outcome, Prediction, PredictCategory, Side, betEvent, buildBoard, predictionEvent, resolveEvent, seasonOf } from './predict';
+import { Board, Outcome, Prediction, PredictCategory, Side, betEvent, buildBoard, buyEvent, predictionEvent, resolveEvent, seasonOf, sellEvent } from './predict';
 import {
   GroupMessage, followEvent, groupMessageEvent, matches, newGroup, openGroupMessage, reactionEvent, rekeyGroup, repostEvent, storyEvent, storyLive,
 } from './social';
@@ -239,6 +239,20 @@ export class SocialClient {
 
   async bet(predictionId: string, side: Side, points: number): Promise<CommunityEvent> {
     const ev = betEvent(this.identity(), predictionId, side, points, nowSec());
+    await this.pool.publish(ev);
+    return ev;
+  }
+
+  /** Buys shares of a side for points (market-maker questions); minShares in millionths. */
+  async buyShares(predictionId: string, side: Side, points: number, minShares: number): Promise<CommunityEvent> {
+    const ev = buyEvent(this.identity(), predictionId, side, points, minShares, nowSec());
+    await this.pool.publish(ev);
+    return ev;
+  }
+
+  /** Sells shares (millionths) back for at least minPoints (millionths). */
+  async sellShares(predictionId: string, side: Side, shares: number, minPoints: number): Promise<CommunityEvent> {
+    const ev = sellEvent(this.identity(), predictionId, side, shares, minPoints, nowSec());
     await this.pool.publish(ev);
     return ev;
   }

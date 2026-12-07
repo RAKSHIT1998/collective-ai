@@ -74,3 +74,48 @@ func TestPredictionValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketMakerValidation(t *testing.T) {
+	_, k, _ := ed25519.GenerateKey(rand.Reader)
+	now := time.Now()
+	at := now.Unix()
+	mk := func(p Prediction) error {
+		b, _ := json.Marshal(p)
+		return Validate(Sign(k, Event{Kind: KindPredict, Channel: "fun", CreatedAt: at, Content: string(b)}), now)
+	}
+	base := Prediction{Q: "Will the test market work?", Closes: at + 3600, Resolves: at + 3600, Rule: "test"}
+	for _, c := range []struct {
+		market string
+		b      int
+		ok     bool
+	}{{"lmsr", 200, true}, {"lmsr", MinLiquidity, true}, {"lmsr", 49, false}, {"lmsr", 10001, false}, {"", 200, false}, {"cpmm", 200, false}} {
+		p := base
+		p.Market, p.B = c.market, c.b
+		if err := mk(p); (err == nil) != c.ok {
+			t.Errorf("market %q b=%d: %v", c.market, c.b, err)
+		}
+	}
+	target := Sign(k, Event{Kind: KindPost, CreatedAt: at, Content: "x"}).ID
+	for _, c := range []struct {
+		side, content string
+		ok            bool
+	}{
+		{"yes", `{"buy":100}`, true},
+		{"no", `{"buy":100,"min":"150.5"}`, true},
+		{"yes", `{"sell":"12.345678"}`, true},
+		{"yes", `{"sell":"0.000001","min":"0"}`, true},
+		{"yes", `{"sell":"0"}`, false},
+		{"yes", `{"sell":"1.1234567"}`, false},
+		{"yes", `{"buy":0}`, false},
+		{"yes", `{"buy":10001}`, false},
+		{"yes", `{"buy":5,"sell":"1"}`, false},
+		{"yes", `{}`, false},
+		{"yes", `{"buy":5,"min":"-1"}`, false},
+		{"maybe", `{"buy":5}`, false},
+	} {
+		err := Validate(Sign(k, Event{Kind: KindTrade, Channel: c.side, ReplyTo: target, CreatedAt: at, Content: c.content}), now)
+		if (err == nil) != c.ok {
+			t.Errorf("trade %s %s: %v", c.side, c.content, err)
+		}
+	}
+}

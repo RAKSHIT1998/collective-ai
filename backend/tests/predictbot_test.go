@@ -97,10 +97,13 @@ func TestDailyCallsBotAsksAndAnswers(t *testing.T) {
 		t.Fatalf("bot profile %v", prof)
 	}
 
-	// A person bets; then the day ends and the bot answers from the prices.
+	// A person buys shares; then the day ends and the bot answers from the prices.
 	alice, _ := newKey()
-	if st := c.publish(cp.Sign(alice, cp.Event{Kind: cp.KindBet, Channel: "yes", ReplyTo: btc.ID, CreatedAt: now().Unix(), Content: "250"}), testPowBits); st != 201 {
-		t.Fatalf("bet: %d", st)
+	if st := c.publish(cp.Sign(alice, cp.Event{Kind: cp.KindTrade, Channel: "yes", ReplyTo: btc.ID, CreatedAt: now().Unix(), Content: `{"buy":250}`}), testPowBits); st != 201 {
+		t.Fatalf("trade: %d", st)
+	}
+	if p, _ := cp.ParsePrediction(btc); p.Market != "lmsr" || p.B != 300 {
+		t.Fatalf("bot questions should use the market maker: %+v", p)
 	}
 	clock.Store(day.Add(24*time.Hour + 30*time.Minute).Unix())
 	if n, err := r.RunPredictions(ctx); err != nil || n != 6 { // 3 answers + the next day's 3 questions

@@ -43,6 +43,7 @@ const (
 	KindPredict  = "predict"  // channel: prediction category; content: JSON Prediction (a yes/no question, for points only)
 	KindBet      = "bet"      // reply_to: the prediction; channel: "yes" or "no"; content: points staked, as a whole number
 	KindResolve  = "resolve"  // reply_to: the prediction; channel: "yes", "no" or "void"; content: the evidence. Only the prediction's author's counts
+	KindTrade    = "trade"    // reply_to: a market-maker prediction; channel: "yes" or "no"; content: JSON Trade (buy or sell shares, for points)
 )
 
 // Prediction is a yes/no question people stake points on. Points are a
@@ -57,6 +58,21 @@ type Prediction struct {
 	Rule string `json:"rule"`
 	// Oracle, for questions an automated account settles from public data.
 	Oracle *Oracle `json:"oracle,omitempty"`
+	// Market "lmsr": shares are traded against an automated market maker
+	// (logarithmic market scoring rule, liquidity B) with trade events, and
+	// can be sold before the answer. Empty: the older pool betting (bet events).
+	Market string `json:"market,omitempty"`
+	B      int    `json:"b,omitempty"`
+}
+
+// Trade buys shares of one side for Buy points, or sells Sell shares back
+// to the market maker. Min is the least it accepts (shares for a buy,
+// points for a sell): clients replay trades in time order and skip one
+// whose price moved past it.
+type Trade struct {
+	Buy  int    `json:"buy,omitempty"`
+	Sell string `json:"sell,omitempty"`
+	Min  string `json:"min,omitempty"`
 }
 
 // Oracle describes a question settled from a public price feed.
@@ -75,7 +91,13 @@ type Oracle struct {
 var PredictCategories = []string{"crypto", "sports", "world", "tech", "culture", "fun"}
 
 const (
-	MaxBetPoints      = 10000
+	MaxBetPoints = 10000
+	MinLiquidity = 50
+	MaxLiquidity = 10000
+	// TradeWindow: a relay accepts a trade only if it is dated within this
+	// much of the relay's clock, so nobody can date a trade earlier to get
+	// an older price.
+	TradeWindow       = 2 * time.Minute
 	MaxPredictionSize = 2048
 	MaxPredictionOpen = 90 * 24 * 60 * 60 // closes at most 90 days after it is asked
 	MaxResolveDelay   = 30 * 24 * 60 * 60 // resolves at most 30 days after it closes
@@ -84,7 +106,32 @@ const (
 var (
 	coinRe   = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 	pointsRe = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
+	sharesRe = regexp.MustCompile(`^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$`)
 )
+
+// ParseTrade reads and checks a trade's content.
+func ParseTrade(content string) (*Trade, error) {
+	var t Trade
+	if err := json.Unmarshal([]byte(content), &t); err != nil {
+		return nil, invalid("trade content")
+	}
+	switch {
+	case t.Buy != 0 && t.Sell == "":
+		if t.Buy < 1 || t.Buy > MaxBetPoints {
+			return nil, invalid("trade amount")
+		}
+	case t.Buy == 0 && t.Sell != "":
+		if !sharesRe.MatchString(t.Sell) || strings.Trim(t.Sell, "0.") == "" {
+			return nil, invalid("trade shares")
+		}
+	default:
+		return nil, invalid("trade must buy or sell")
+	}
+	if t.Min != "" && !sharesRe.MatchString(t.Min) {
+		return nil, invalid("trade minimum")
+	}
+	return &t, nil
+}
 
 // BetPoints is a bet's stake, or 0 if the content isn't a valid stake.
 func BetPoints(content string) int {
@@ -109,6 +156,18 @@ func ParsePrediction(e Event) (*Prediction, error) {
 	}
 	if p.Closes < e.CreatedAt+60 || p.Closes > e.CreatedAt+MaxPredictionOpen || p.Resolves < p.Closes || p.Resolves > p.Closes+MaxResolveDelay {
 		return nil, invalid("prediction times")
+	}
+	switch p.Market {
+	case "":
+		if p.B != 0 {
+			return nil, invalid("prediction liquidity")
+		}
+	case "lmsr":
+		if p.B < MinLiquidity || p.B > MaxLiquidity {
+			return nil, invalid("prediction liquidity")
+		}
+	default:
+		return nil, invalid("prediction market")
 	}
 	if o := p.Oracle; o != nil {
 		ok := o.Feed == "coingecko" && coinRe.MatchString(o.Asset)
@@ -498,6 +557,13 @@ func Validate(e Event, now time.Time) error {
 	case KindBet:
 		if (e.Channel != "yes" && e.Channel != "no") || e.Recipient != "" || !isID(e.ReplyTo) || BetPoints(e.Content) == 0 {
 			return invalid("bet fields")
+		}
+	case KindTrade:
+		if (e.Channel != "yes" && e.Channel != "no") || e.Recipient != "" || !isID(e.ReplyTo) || len(e.Content) > 200 {
+			return invalid("trade fields")
+		}
+		if _, err := ParseTrade(e.Content); err != nil {
+			return err
 		}
 	case KindResolve:
 		if (e.Channel != "yes" && e.Channel != "no" && e.Channel != "void") || e.Recipient != "" || !isID(e.ReplyTo) ||

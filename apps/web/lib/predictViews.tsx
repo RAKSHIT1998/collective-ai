@@ -4,16 +4,23 @@
 // and leaderboard are worked out in this browser from the signed events
 // every relay serves (@core/predict), so no server keeps the score.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Board, Market, Outcome, PredictCategory, Side } from '@core/predict';
-import { DAILY_BONUS, MAX_BET, PREDICT_CATEGORIES, PREDICT_LABELS, START, potentialPayout, title, yesChance } from '@core/predict';
+import type { Board, Holding, Market, Outcome, PredictCategory, Side } from '@core/predict';
+import {
+  DAILY_BONUS, DEFAULT_LIQUIDITY, MAX_BET, PREDICT_CATEGORIES, PREDICT_LABELS, START, lmsrPrice, portfolio, potentialPayout, proceedsFor, sharesFor, title, total, yesChance,
+} from '@core/predict';
 import type { SocialClient } from '@core/socialClient';
 import { Avatar, Modal, ago, errText, nameOf, useInterval } from './communityUi';
 import { shareLink } from './share';
 
 const CAT_ICON: Record<PredictCategory, string> = { crypto: '₿', sports: '🏏', world: '🌍', tech: '💻', culture: '🎬', fun: '🎲' };
-type Filter = 'open' | 'answered' | 'mine';
+type Filter = 'open' | 'answered' | 'mine' | 'portfolio';
 
-const pts = (n: number) => `${n.toLocaleString('en')} pt${n === 1 ? '' : 's'}`;
+const pts = (n: number) => `${n.toLocaleString('en', { maximumFractionDigits: n !== 0 && Math.abs(n) < 10 ? 2 : 0 })} pt${n === 1 ? '' : 's'}`;
+const num = (n: number, d = 1) => n.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
+const signed = (n: number) => `${n >= 0 ? '+' : '−'}${pts(Math.abs(n))}`;
+const M = 1e6;
+/** Accept a fill up to 2% worse than the preview (someone else may trade first). */
+const SLIPPAGE = 0.98;
 function until(t: number) {
   const s = t - Math.floor(Date.now() / 1000);
   if (s <= 0) return 'closed';
@@ -29,6 +36,15 @@ export function PredictView({ social, onPerson, toast }: { social: SocialClient;
   const [cat, setCat] = useState<PredictCategory | undefined>();
   const [filter, setFilter] = useState<Filter>('open');
   const [betting, setBetting] = useState<{ m: Market; side: Side } | null>(null);
+  // The market is looked up by id on every render, so the trade preview uses
+  // the latest prices; opening the box also refetches them.
+  const [trading, setTradingState] = useState<{ id: string; side: Side; mode: 'buy' | 'sell' } | null>(null);
+  const setTrading = (t: { m: Market; side: Side; mode: 'buy' | 'sell' } | null) => {
+    setTradingState(t && { id: t.m.event.id, side: t.side, mode: t.mode });
+    if (t) { setFresh(false); void load().then(() => setFresh(true)); }
+  };
+  const [fresh, setFresh] = useState(false);
+  const tradingMarket = trading && board?.markets.find((x) => x.event.id === trading.id);
   const [answering, setAnswering] = useState<Market | null>(null);
   const [asking, setAsking] = useState(false);
   const [focus] = useState(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('predict')));
@@ -46,7 +62,7 @@ export function PredictView({ social, onPerson, toast }: { social: SocialClient;
     const list = board.markets.filter((m) => (!cat || m.category === cat) && (
       filter === 'open' ? !m.outcome && m.prediction.closes > now
         : filter === 'answered' ? !!m.outcome
-          : m.event.pubkey === social.me || m.bets.some((b) => b.event.pubkey === social.me)));
+          : m.event.pubkey === social.me || m.bets.some((b) => b.event.pubkey === social.me) || m.positions.has(social.me)));
     list.sort((a, b) => (a.event.id === focus ? -1 : b.event.id === focus ? 1 : 0)
       || (filter === 'open' ? a.prediction.closes - b.prediction.closes : b.event.created_at - a.event.created_at));
     return list;
@@ -65,19 +81,19 @@ export function PredictView({ social, onPerson, toast }: { social: SocialClient;
           <button className="fx-btn" onClick={() => setAsking(true)}>+ Ask a question</button>
         </div>
         <div className="pr-stats">
-          <div><b data-test="my-points">{(me ? me.balance + me.locked : START).toLocaleString('en')}</b><span>points{me?.locked ? ` · ${me.locked.toLocaleString('en')} in play` : ''}</span></div>
+          <div><b data-test="my-points">{Math.floor(me ? total(me) : START).toLocaleString('en')}</b><span>points{me && me.locked + me.holdings >= 1 ? ` · ${Math.floor(me.locked + me.holdings).toLocaleString('en')} in play` : ''}</span></div>
           <div><b>{rank ? `#${rank}` : '–'}</b><span>{rank && me?.wins && title(rank) ? title(rank) : 'rank'}</span></div>
           <div><b>{me?.streak ?? 0}🔥</b><span>day streak</span></div>
           <div><b>{me ? `${me.wins}–${me.losses}` : '0–0'}</b><span>won–lost</span></div>
         </div>
         {me?.badges.length ? <div className="row" style={{ gap: 6, marginTop: 10 }}>{me.badges.map((b) => <span key={b} className="fx-chip on">🏅 {b}</span>)}</div> : null}
         <p style={{ color: 'var(--fx-faint)', fontSize: 12.5, margin: '12px 0 0' }}>
-          Everyone starts each month with {START.toLocaleString('en')} points, plus {DAILY_BONUS} on the first call of each day. Winners split the losing side’s points.
+          Everyone starts each month with {START.toLocaleString('en')} points, plus {DAILY_BONUS} on the first call of each day. Buy YES or NO shares: the price is the chance the crowd gives it, each right share pays 1 point, and you can sell any time before it closes.
           Points are a game score: they can’t be bought, sold, cashed out or sent, and no money is involved.
         </p>
         <div className="row" style={{ marginTop: 12, gap: 8 }}>
-          {(['open', 'answered', 'mine'] as Filter[]).map((f) => (
-            <button key={f} className={`fx-chip ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{f === 'open' ? 'Open' : f === 'answered' ? 'Answered' : 'Mine'}</button>
+          {(['open', 'answered', 'mine', 'portfolio'] as Filter[]).map((f) => (
+            <button key={f} className={`fx-chip ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{f === 'open' ? 'Open' : f === 'answered' ? 'Answered' : f === 'mine' ? 'Mine' : '💼 Portfolio'}</button>
           ))}
           <span style={{ width: 8 }} />
           <button className={`fx-chip ${!cat ? 'on' : ''}`} onClick={() => setCat(undefined)}>All</button>
@@ -94,27 +110,33 @@ export function PredictView({ social, onPerson, toast }: { social: SocialClient;
 
       {err ? <div className="ig-empty" style={{ color: '#ed4956' }}>Couldn’t load predictions: {err}. A relay that was asleep takes about a minute to wake up. <button className="ig-link inline" onClick={() => void load()}>Retry</button></div> : null}
       {board === null ? (err ? null : <div className="fx-panel" style={{ padding: 20, color: 'var(--fx-faint)' }}>Loading questions from relays…</div>)
+        : filter === 'portfolio' ? <PortfolioView board={board} social={social} now={now} onTrade={(m, side) => setTrading({ m, side, mode: 'sell' })} onOpen={(m) => { setFilter(m.outcome ? 'answered' : 'open'); setCat(undefined); }} />
         : shown.length === 0 ? <div className="fx-panel" style={{ padding: 28, textAlign: 'center', color: 'var(--fx-muted)' }}>{filter === 'open' ? 'No open questions here. Ask one!' : 'Nothing here yet.'}</div>
-          : shown.map((m) => <MarketCard key={m.event.id} m={m} social={social} now={now} focus={m.event.id === focus} onPerson={onPerson} onBet={(side) => setBetting({ m, side })} onAnswer={() => setAnswering(m)} toast={toast} />)}
+          : shown.map((m) => <MarketCard key={m.event.id} m={m} social={social} now={now} focus={m.event.id === focus} onPerson={onPerson} onBet={(side) => setBetting({ m, side })} onTrade={(side, mode) => setTrading({ m, side, mode })} onAnswer={() => setAnswering(m)} toast={toast} />)}
 
       {board && board.ranking.length ? <Leaderboard board={board} social={social} onPerson={onPerson} /> : null}
 
       {betting && board ? <BetModal m={betting.m} side={betting.side} available={me ? me.balance + (me.days.has(Math.floor(now / 86400)) ? 0 : DAILY_BONUS) : START + DAILY_BONUS} social={social} onClose={() => setBetting(null)} onDone={() => { setBetting(null); void load(); }} toast={toast} /> : null}
+      {trading && tradingMarket ? <TradeModal m={tradingMarket} side={trading.side} mode={trading.mode} ready={fresh} cash={me ? me.balance + (me.days.has(Math.floor(now / 86400)) ? 0 : DAILY_BONUS) : START + DAILY_BONUS} social={social} onClose={() => setTrading(null)} onDone={() => { setTrading(null); void load(); }} toast={toast} /> : null}
       {answering ? <AnswerModal m={answering} social={social} onClose={() => setAnswering(null)} onDone={() => { setAnswering(null); void load(); }} toast={toast} /> : null}
       {asking ? <AskModal social={social} onClose={() => setAsking(false)} onDone={() => { setAsking(false); setFilter('open'); void load(); }} toast={toast} /> : null}
     </div>
   );
 }
 
-function MarketCard({ m, social, now, focus, onPerson, onBet, onAnswer, toast }: {
-  m: Market; social: SocialClient; now: number; focus: boolean; onPerson: (k: string) => void; onBet: (s: Side) => void; onAnswer: () => void; toast: (s: string) => void;
+function MarketCard({ m, social, now, focus, onPerson, onBet, onTrade, onAnswer, toast }: {
+  m: Market; social: SocialClient; now: number; focus: boolean; onPerson: (k: string) => void; onBet: (s: Side) => void;
+  onTrade: (s: Side, mode: 'buy' | 'sell') => void; onAnswer: () => void; toast: (s: string) => void;
 }) {
   const author = social.author(m.event.pubkey);
   const chance = yesChance(m);
   const open = !m.outcome && m.prediction.closes > now;
+  const amm = m.kind === 'lmsr';
   const mine = m.bets.filter((b) => b.event.pubkey === social.me && b.counted);
   const myStake = mine.reduce((s, b) => s + b.points, 0);
   const myPayout = mine.reduce((s, b) => s + (b.payout ?? 0), 0);
+  const pos = m.positions.get(social.me);
+  const held = pos ? { yes: pos.yes / M, no: pos.no / M, worth: (pos.yes * m.price + pos.no * (1 - m.price)) / M, net: (pos.received + (pos.payout ?? 0) - pos.spent) / M } : null;
   const [rule, setRule] = useState(false);
   return (
     <div className={`fx-panel pr-card ${focus ? 'focus' : ''}`} data-test="market">
@@ -125,31 +147,186 @@ function MarketCard({ m, social, now, focus, onPerson, onBet, onAnswer, toast }:
         </span>
       </div>
       <div className="pr-q">{m.prediction.q}</div>
-      <div className="pr-bar" aria-label={`${chance}% yes`}><span style={{ width: `${chance}%` }} /></div>
+      {amm ? <PriceChart m={m} now={now} /> : <div className="pr-bar" aria-label={`${chance}% yes`}><span style={{ width: `${chance}%` }} /></div>}
       <div className="row" style={{ justifyContent: 'space-between', fontSize: 13, color: 'var(--fx-faint)', marginTop: 6 }}>
-        <span><b style={{ color: 'var(--pr-yes)' }}>{chance}% yes</b> · {pts(m.yes + m.no)} in the pool · {m.bettors} {m.bettors === 1 ? 'caller' : 'callers'}</span>
+        <span><b style={{ color: 'var(--pr-yes)' }}>{chance}% yes</b> · {amm ? `${pts(Math.round(m.volume))} traded` : `${pts(m.yes + m.no)} in the pool`} · {m.bettors} {amm ? (m.bettors === 1 ? 'trader' : 'traders') : (m.bettors === 1 ? 'caller' : 'callers')}</span>
         <span>{m.outcome ? `answered ${ago(m.answer!.created_at)}` : until(m.prediction.closes)}</span>
       </div>
       {m.outcome ? (
         <div className={`pr-outcome ${m.outcome}`}>
-          {m.outcome === 'void' ? 'Void: every stake refunded' : `Answer: ${m.outcome.toUpperCase()}`}
+          {m.outcome === 'void' ? (amm ? 'Void: what everyone put in is refunded' : 'Void: every stake refunded') : `Answer: ${m.outcome.toUpperCase()}`}
           {m.answer?.content ? <span> — {m.answer.content}</span> : null}
           {myStake ? <div style={{ marginTop: 4 }}>You staked {pts(myStake)} and got back {pts(myPayout)} ({myPayout - myStake >= 0 ? '+' : ''}{(myPayout - myStake).toLocaleString('en')}).</div> : null}
+          {held ? <div style={{ marginTop: 4 }}>Your result: {signed(held.net)}.</div> : null}
         </div>
       ) : open ? (
-        <div className="row" style={{ gap: 10, marginTop: 12, flexWrap: 'nowrap' }}>
-          <button className="pr-yes" onClick={() => onBet('yes')}>Yes · {potentialPayout(m, 'yes', 100)} per 100</button>
-          <button className="pr-no" onClick={() => onBet('no')}>No · {potentialPayout(m, 'no', 100)} per 100</button>
-        </div>
+        amm ? (
+          <div className="row" style={{ gap: 10, marginTop: 12, flexWrap: 'nowrap' }}>
+            <button className="pr-yes" onClick={() => onTrade('yes', 'buy')}>Buy YES · {Math.round(m.price * 100)}%</button>
+            <button className="pr-no" onClick={() => onTrade('no', 'buy')}>Buy NO · {100 - Math.round(m.price * 100)}%</button>
+          </div>
+        ) : (
+          <div className="row" style={{ gap: 10, marginTop: 12, flexWrap: 'nowrap' }}>
+            <button className="pr-yes" onClick={() => onBet('yes')}>Yes · {potentialPayout(m, 'yes', 100)} per 100</button>
+            <button className="pr-no" onClick={() => onBet('no')}>No · {potentialPayout(m, 'no', 100)} per 100</button>
+          </div>
+        )
       ) : m.event.pubkey === social.me ? (
         <button className="fx-btn small" style={{ marginTop: 10 }} onClick={onAnswer}>Answer it</button>
       ) : <div style={{ marginTop: 10, color: 'var(--fx-faint)', fontSize: 13 }}>Closed. Waiting for {nameOf(author)} to answer.</div>}
       {myStake && !m.outcome ? <div style={{ marginTop: 8, fontSize: 13 }}>Your calls: {mine.map((b) => `${b.side.toUpperCase()} ${b.points}`).join(', ')}</div> : null}
+      {held && !m.outcome && (held.yes > 0 || held.no > 0) ? (
+        <div className="pr-held" data-test="held">
+          <span>You hold {held.yes > 0 ? `${num(held.yes)} YES` : ''}{held.yes > 0 && held.no > 0 ? ' and ' : ''}{held.no > 0 ? `${num(held.no)} NO` : ''} · worth about {pts(Math.round(held.worth))}</span>
+          {open ? (
+            <span className="row" style={{ gap: 8 }}>
+              {held.yes > 0 ? <button className="ig-link inline" onClick={() => onTrade('yes', 'sell')}>Sell YES</button> : null}
+              {held.no > 0 ? <button className="ig-link inline" onClick={() => onTrade('no', 'sell')}>Sell NO</button> : null}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="row" style={{ gap: 14, marginTop: 8, fontSize: 12.5 }}>
         <button className="ig-link inline" onClick={() => setRule((x) => !x)}>{rule ? 'Hide the rule' : 'How it’s decided'}</button>
         <button className="ig-link inline" onClick={async () => { const msg = await shareLink(predictUrl(m.event.id), m.prediction.q); if (msg) toast(msg); }}>Share</button>
       </div>
-      {rule ? <p style={{ fontSize: 13, color: 'var(--fx-muted)', margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>{m.prediction.rule}<br />Bets close {new Date(m.prediction.closes * 1000).toLocaleString()}. Only the person who asked can answer it.</p> : null}
+      {rule ? <p style={{ fontSize: 13, color: 'var(--fx-muted)', margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>{m.prediction.rule}<br />{amm ? 'Trading' : 'Bets'} close {new Date(m.prediction.closes * 1000).toLocaleString()}. Only the person who asked can answer it.{amm ? ` Market maker liquidity: ${m.prediction.b}.` : ''}</p> : null}
+    </div>
+  );
+}
+
+/** The YES price over time, from the trades replayed in this browser. */
+function PriceChart({ m, now }: { m: Market; now: number }) {
+  const W = 600, H = 64;
+  const t0 = m.event.created_at;
+  const t1 = Math.max(t0 + 60, Math.min(now, m.prediction.closes), m.history[m.history.length - 1].t);
+  const x = (t: number) => ((t - t0) / (t1 - t0)) * W;
+  const y = (p: number) => 4 + (1 - p) * (H - 8);
+  // A step line: the price holds until the next trade.
+  let d = `M0 ${y(m.history[0].p).toFixed(1)}`;
+  for (const h of m.history.slice(1)) d += ` H${x(h.t).toFixed(1)} V${y(h.p).toFixed(1)}`;
+  d += ` H${W}`;
+  return (
+    <svg className="pr-chart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`Chance of yes over time, now ${Math.round(m.price * 100)}%`}>
+      <line x1="0" x2={W} y1={y(0.5)} y2={y(0.5)} className="mid" />
+      <path d={`${d} V${H} H0 Z`} className="area" />
+      <path d={d} className="line" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+function TradeModal({ m, side, mode, ready, cash, social, onClose, onDone, toast }: {
+  m: Market; side: Side; mode: 'buy' | 'sell'; ready: boolean; cash: number; social: SocialClient; onClose: () => void; onDone: () => void; toast: (s: string) => void;
+}) {
+  const b = m.prediction.b!;
+  const held = (m.positions.get(social.me)?.[side] ?? 0) / M;
+  const maxSpend = Math.max(0, Math.min(MAX_BET, Math.floor(cash)));
+  const [amount, setAmount] = useState(mode === 'buy' ? Math.min(100, maxSpend) : Math.floor(held * 10) / 10);
+  const [busy, setBusy] = useState(false);
+  const priceNow = side === 'yes' ? m.price : 1 - m.price;
+  let preview: { shares: number; points: number; after: number } | null = null;
+  let problem: string | null = null;
+  if (mode === 'buy') {
+    if (!Number.isInteger(amount) || amount < 1) problem = maxSpend ? `Spend 1 to ${maxSpend} points.` : 'You have no points to spend. Come back tomorrow for your daily points.';
+    else if (amount > maxSpend) problem = `You have ${pts(maxSpend)} to spend.`;
+    else {
+      const got = sharesFor(b, m.qYes, m.qNo, side, amount * M);
+      const [y, n] = side === 'yes' ? [m.qYes + got, m.qNo] : [m.qYes, m.qNo + got];
+      preview = { shares: got / M, points: amount, after: lmsrPrice(b, y / M, n / M) };
+    }
+  } else {
+    const sh = Math.floor(amount * M);
+    if (!(sh >= 1)) problem = 'Choose how many shares to sell.';
+    else if (sh > held * M + 0.5) problem = `You hold ${num(held, 2)} ${side.toUpperCase()} shares.`;
+    else {
+      const got = proceedsFor(b, m.qYes, m.qNo, side, Math.min(sh, Math.round(held * M)));
+      const [y, n] = side === 'yes' ? [m.qYes - sh, m.qNo] : [m.qYes, m.qNo - sh];
+      preview = { shares: sh / M, points: got / M, after: lmsrPrice(b, y / M, n / M) };
+    }
+  }
+  const S = side.toUpperCase();
+  return (
+    <Modal title={`${mode === 'buy' ? 'Buy' : 'Sell'} ${S} shares`} onClose={onClose}>
+      <p style={{ marginTop: 0, fontWeight: 600 }}>{m.prediction.q}</p>
+      <p style={{ fontSize: 13, color: 'var(--fx-muted)', marginTop: 0 }}>{S} now costs about {num(priceNow, 2)} points a share ({Math.round(priceNow * 100)}% chance). Each {S} share pays 1 point if the answer is {S}.</p>
+      <label>{mode === 'buy' ? `Points to spend (you have ${pts(maxSpend)})` : `Shares to sell (you hold ${num(held, 2)})`}</label>
+      <input type="number" min={mode === 'buy' ? 1 : 0} step={mode === 'buy' ? 1 : 0.1} value={amount || ''} aria-label={mode === 'buy' ? 'Points' : 'Shares'}
+        onChange={(e) => setAmount(mode === 'buy' ? Math.floor(Number(e.target.value)) : Number(e.target.value))} />
+      <div className="row" style={{ gap: 6, marginTop: 8 }}>
+        {mode === 'buy'
+          ? <>{[25, 50, 100, 250].filter((n) => n <= maxSpend).map((n) => <button key={n} className="fx-chip" onClick={() => setAmount(n)}>{n}</button>)}{maxSpend ? <button className="fx-chip" onClick={() => setAmount(maxSpend)}>All ({maxSpend})</button> : null}</>
+          : <>{[0.25, 0.5].map((f) => <button key={f} className="fx-chip" onClick={() => setAmount(Math.floor(held * f * 1e6) / 1e6)}>{f * 100}%</button>)}<button className="fx-chip" onClick={() => setAmount(held)}>All</button></>}
+      </div>
+      {preview ? (
+        <div className="pr-preview" data-test="preview">
+          {mode === 'buy' ? (
+            <>
+              <div><span>You get</span><b>{num(preview.shares, 2)} {S} shares</b></div>
+              <div><span>Average price</span><b>{num(preview.points / preview.shares, 3)} a share</b></div>
+              <div><span>If {S} is right</span><b>{pts(Math.floor(preview.shares * 100) / 100)} ({signed(Math.floor((preview.shares - preview.points) * 100) / 100)})</b></div>
+            </>
+          ) : (
+            <div><span>You get</span><b>{pts(Math.floor(preview.points * 100) / 100)}</b></div>
+          )}
+          <div><span>Chance of YES after</span><b>{Math.round(preview.after * 100)}%</b></div>
+        </div>
+      ) : <p style={{ color: 'var(--fx-muted)', fontSize: 14 }}>{problem}</p>}
+      <p style={{ fontSize: 12.5, color: 'var(--fx-faint)' }}>Trades are signed and public and can’t be undone. If others trade first and the price moves more than 2% against you, yours doesn’t count. Points only: no money.</p>
+      <div className="row" style={{ gap: 10, justifyContent: 'flex-end' }}>
+        <button className="fx-btn small ghost" onClick={onClose}>Cancel</button>
+        <button className="fx-btn small" disabled={!preview || busy || !ready} onClick={async () => {
+          if (!preview) return;
+          setBusy(true);
+          try {
+            if (mode === 'buy') await social.buyShares(m.event.id, side, amount, Math.floor(preview.shares * M * SLIPPAGE));
+            else await social.sellShares(m.event.id, side, Math.min(Math.floor(amount * M), Math.round(held * M)), Math.floor(preview.points * M * SLIPPAGE));
+            toast(mode === 'buy' ? `Bought ${num(preview.shares, 2)} ${S}` : `Sold for ${pts(Math.floor(preview.points))}`);
+            onDone();
+          } catch (e) { toast(errText(e)); setBusy(false); }
+        }}>{busy ? 'Signing…' : !ready ? 'Getting prices…' : mode === 'buy' ? `Buy ${S} · ${pts(amount || 0)}` : `Sell ${num(preview?.shares ?? 0, 2)} ${S}`}</button>
+      </div>
+    </Modal>
+  );
+}
+
+function PortfolioView({ board, social, now, onTrade, onOpen }: {
+  board: Board; social: SocialClient; now: number; onTrade: (m: Market, side: Side) => void; onOpen: (m: Market) => void;
+}) {
+  const rows: Holding[] = portfolio(board, social.me, now);
+  const me = board.players.get(social.me);
+  const openValue = rows.filter((r) => r.status !== 'answered').reduce((s, r) => s + r.value, 0);
+  const openPnl = rows.filter((r) => r.status !== 'answered').reduce((s, r) => s + r.pnl, 0);
+  const done = rows.filter((r) => r.status === 'answered').reduce((s, r) => s + r.pnl, 0);
+  return (
+    <div className="fx-panel" style={{ padding: 16 }} data-test="portfolio">
+      <div className="fx-kicker">Portfolio · {board.season.label}</div>
+      <div className="pr-stats" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
+        <div><b>{Math.floor(me?.balance ?? START).toLocaleString('en')}</b><span>points to spend</span></div>
+        <div><b>{Math.floor(openValue).toLocaleString('en')}</b><span>shares worth now ({signed(Math.round(openPnl))})</span></div>
+        <div><b>{signed(Math.round(done))}</b><span>won or lost on answered</span></div>
+      </div>
+      {rows.length === 0 ? <p style={{ color: 'var(--fx-muted)' }}>No shares yet. Buy YES or NO on an open question and it shows up here.</p> : (
+        <div className="pr-pf">
+          {rows.map((r) => (
+            <div key={r.market.event.id} className="pr-pf-row">
+              <button className="q" onClick={() => onOpen(r.market)}>{r.market.prediction.q}</button>
+              <div className="meta">
+                <span>{r.yes > 0 ? `${num(r.yes)} YES` : ''}{r.yes > 0 && r.no > 0 ? ' · ' : ''}{r.no > 0 ? `${num(r.no)} NO` : ''}{r.yes === 0 && r.no === 0 ? 'sold' : ''}</span>
+                <span>in {pts(Math.round(r.spent))}{r.received ? ` · out ${pts(Math.round(r.received))}` : ''}</span>
+                <span>{r.status === 'answered' ? (r.market.outcome === 'void' ? 'void' : `answer ${r.market.outcome!.toUpperCase()}`) : `now ${Math.round(r.market.price * 100)}% yes · worth ${pts(Math.round(r.value))}`}</span>
+                <b className={r.pnl >= 0 ? 'up' : 'down'}>{signed(Math.round(r.pnl * 10) / 10)}</b>
+              </div>
+              {r.status === 'open' ? (
+                <div className="row" style={{ gap: 10 }}>
+                  {r.yes > 0 ? <button className="ig-link inline" onClick={() => onTrade(r.market, 'yes')}>Sell YES</button> : null}
+                  {r.no > 0 ? <button className="ig-link inline" onClick={() => onTrade(r.market, 'no')}>Sell NO</button> : null}
+                </div>
+              ) : r.status === 'closed' ? <small style={{ color: 'var(--fx-faint)' }}>Closed: waiting for the answer</small> : null}
+            </div>
+          ))}
+        </div>
+      )}
+      <p style={{ fontSize: 12, color: 'var(--fx-faint)', margin: '8px 0 0' }}>“Worth now” is what the shares would sell for at today’s price, roughly: selling many at once moves the price.</p>
     </div>
   );
 }
@@ -218,6 +395,7 @@ function AskModal({ social, onClose, onDone, toast }: { social: SocialClient; on
   const [category, setCategory] = useState<PredictCategory>('sports');
   const [closes, setCloses] = useState(local(now + 86400));
   const [rule, setRule] = useState('');
+  const [liquidity, setLiquidity] = useState(DEFAULT_LIQUIDITY);
   const [busy, setBusy] = useState(false);
   const closesAt = Math.floor(new Date(closes).getTime() / 1000);
   return (
@@ -226,17 +404,21 @@ function AskModal({ social, onClose, onDone, toast }: { social: SocialClient; on
       <input value={q} onChange={(e) => setQ(e.target.value)} maxLength={200} placeholder="Will India win the toss on Sunday?" />
       <label>Category</label>
       <div className="row" style={{ gap: 6 }}>{PREDICT_CATEGORIES.map((c) => <button key={c} className={`fx-chip ${category === c ? 'on' : ''}`} onClick={() => setCategory(c)}>{CAT_ICON[c]} {PREDICT_LABELS[c]}</button>)}</div>
-      <label>Bets close</label>
+      <label>Trading closes</label>
       <input type="datetime-local" value={closes} onChange={(e) => setCloses(e.target.value)} />
       <label>How will you decide the answer?</label>
       <input value={rule} onChange={(e) => setRule(e.target.value)} maxLength={500} placeholder="The official result on the league’s website" />
-      <p style={{ fontSize: 13, color: 'var(--fx-faint)' }}>You answer it yourself after bets close, and your answer is public and final. People will judge you by it. Points only: no money.</p>
+      <label>How much a trade moves the price</label>
+      <div className="row" style={{ gap: 6 }}>
+        {[[100, 'A lot'], [DEFAULT_LIQUIDITY, 'Normal'], [500, 'A little']].map(([v, l]) => <button key={v} className={`fx-chip ${liquidity === v ? 'on' : ''}`} onClick={() => setLiquidity(v as number)}>{l}</button>)}
+      </div>
+      <p style={{ fontSize: 13, color: 'var(--fx-faint)' }}>You answer it yourself after trading closes, and your answer is public and final. People will judge you by it. Points only: no money.</p>
       <div className="row" style={{ gap: 10, justifyContent: 'flex-end' }}>
         <button className="fx-btn small ghost" onClick={onClose}>Cancel</button>
         <button className="fx-btn small" disabled={busy || !q.trim() || !rule.trim() || !closesAt} onClick={async () => {
           setBusy(true);
           try {
-            await social.ask(category, { q, rule, closes: closesAt, resolves: closesAt + 86400 });
+            await social.ask(category, { q, rule, closes: closesAt, resolves: closesAt + 86400, market: 'lmsr', b: liquidity });
             toast('Question published'); onDone();
           } catch (e) { toast(errText(e)); setBusy(false); }
         }}>Publish</button>
@@ -258,7 +440,7 @@ function Leaderboard({ board, social, onPerson }: { board: Board; social: Social
               <button onClick={() => onPerson(p.pubkey)}><Avatar a={a} size={30} /></button>
               <span className="who"><b>{nameOf(a)}</b>{a.profile?.bot ? <span className="pr-bot">BOT</span> : null}{p.wins && title(i + 1) ? <em> · {title(i + 1)}</em> : null}
                 <small>{p.wins}–{p.losses}{p.streak ? ` · ${p.streak}🔥` : ''}{p.badges.length ? ` · ${p.badges.join(', ')}` : ''}</small></span>
-              <span className="pts">{(p.balance + p.locked).toLocaleString('en')}</span>
+              <span className="pts">{Math.floor(total(p)).toLocaleString('en')}</span>
             </li>
           );
         })}

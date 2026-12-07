@@ -140,3 +140,67 @@ func containsAny(list []any, s string) bool {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// Market-maker questions take trades, not bets; a trade must be dated
+// close to the relay's clock and can't be deleted.
+func TestRelayTradeRules(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	var clock atomic.Int64
+	start := time.Now().Unix()
+	clock.Store(start)
+	svc := &community.Service{DB: openSchema(t, ctx, "relay_trade"), Now: func() time.Time { return time.Unix(clock.Load(), 0) }}
+	mux := http.NewServeMux()
+	(&community.RelayAPI{Svc: svc, Name: "test", PowBits: testPowBits}).Mount(mux)
+	srv := httptest.NewServer(httpx.RelayCORS(mux))
+	defer srv.Close()
+	c := relayClient{t, srv.URL}
+
+	asker, _ := newKey()
+	alice, _ := newKey()
+	mk := func(market string, b int) cp.Event {
+		q, _ := json.Marshal(cp.Prediction{Q: "Market maker test question " + market + "?", Closes: start + 3600, Resolves: start + 3600, Rule: "test", Market: market, B: b})
+		e := cp.Sign(asker, cp.Event{Kind: cp.KindPredict, Channel: "fun", CreatedAt: start, Content: string(q)})
+		if st := c.publish(e, testPowBits); st != 201 {
+			t.Fatalf("prediction %q: %d", market, st)
+		}
+		return e
+	}
+	amm, pool := mk("lmsr", 200), mk("", 0)
+	trade := func(p cp.Event, at int64, content string) cp.Event {
+		return cp.Sign(alice, cp.Event{Kind: cp.KindTrade, Channel: "yes", ReplyTo: p.ID, CreatedAt: at, Content: content})
+	}
+	buy := trade(amm, start+5, `{"buy":100,"min":"1"}`)
+	clock.Store(start + 10)
+	if st := c.publish(buy, testPowBits); st != 201 {
+		t.Fatalf("trade: %d", st)
+	}
+	if st := c.publish(trade(pool, start+10, `{"buy":100}`), testPowBits); st != 400 {
+		t.Fatalf("trade on a pool question: %d", st)
+	}
+	bet := cp.Sign(alice, cp.Event{Kind: cp.KindBet, Channel: "yes", ReplyTo: amm.ID, CreatedAt: start + 10, Content: "100"})
+	if st := c.publish(bet, testPowBits); st != 400 {
+		t.Fatalf("bet on a market-maker question: %d", st)
+	}
+	clock.Store(start + 400)
+	if st := c.publish(trade(amm, start+200, `{"sell":"10"}`), testPowBits); st != 400 {
+		t.Fatalf("trade dated 200 s before the relay's clock: %d", st)
+	}
+	if st := c.publish(trade(amm, start+399, `{"sell":"10"}`), testPowBits); st != 201 {
+		t.Fatalf("sell: %d", st)
+	}
+	del := cp.Sign(alice, cp.Event{Kind: cp.KindDelete, CreatedAt: start + 400, Content: buy.ID})
+	if st := c.publish(del, testPowBits); st != 403 {
+		t.Fatalf("deleting a trade: %d", st)
+	}
+	clock.Store(start + 3700)
+	if st := c.publish(trade(amm, start+3700, `{"buy":5}`), testPowBits); st != 400 {
+		t.Fatalf("trade after close: %d", st)
+	}
+	got := ids(c.get("/v1/relay/predictions/" + amm.ID)["data"])
+	if len(got) != 3 || !contains(got, buy.ID) {
+		t.Fatalf("market events %v", got)
+	}
+}

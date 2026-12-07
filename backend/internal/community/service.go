@@ -148,7 +148,7 @@ func (s *Service) store(ctx context.Context, e cp.Event, origin string) (bool, e
 			return err
 		}
 		content, deleted := e.Content, false
-		if e.Kind != cp.KindDelete && e.Kind != cp.KindPredict && e.Kind != cp.KindBet && e.Kind != cp.KindResolve {
+		if e.Kind != cp.KindDelete && e.Kind != cp.KindPredict && e.Kind != cp.KindBet && e.Kind != cp.KindResolve && e.Kind != cp.KindTrade {
 			// A deletion can arrive before the event it deletes (sync order).
 			var n int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM community_events WHERE kind='delete' AND content=$1 AND pubkey=$2`, e.ID, e.PubKey).Scan(&n); err != nil {
