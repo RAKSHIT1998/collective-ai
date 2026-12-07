@@ -73,6 +73,10 @@ Pacific: relay requests take about 0.2–0.4 s instead of a few
 milliseconds. A Neon project in AWS Asia Pacific (Singapore) would remove
 most of that.
 
+Verified 2026-12-07: after a restart of the relay, all 19 accounts and the
+17 `#news` posts recorded before it were still there, and the news bots
+added new posts without repeating a headline.
+
 Set `DATABASE_URL` on the relay service to an outside Postgres and the
 relay uses it instead of the container's own: accounts, posts, photos and
 messages then survive restarts. Neon's free plan needs no card:
