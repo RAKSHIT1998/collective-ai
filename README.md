@@ -15,7 +15,7 @@ OpenAI-compatible API on top of the same network.
 
 **Predict and Spaces:** buy and sell YES/NO shares in questions with points, priced by an automated market maker, with a price chart per question and a portfolio (a monthly game score: no money, nothing to buy or cash out), climb a leaderboard every browser computes from signed events, and join open topic rooms nobody owns. A labelled bot asks daily crypto questions and answers them from public prices. See [docs/predictions.md](docs/predictions.md).
 
-**Swap:** swap tokens on Base from your own wallet, routed by KyberSwap, with Collective's 0.1% fee shown up front. Collective never holds funds. See [docs/swap.md](docs/swap.md).
+**Crypto and Swap:** follow Base tokens like stocks (prices, candlestick charts, watchlist, portfolio with profit/loss) and swap them from your own wallet, routed by KyberSwap, with Collective's 0.1% fee shown up front. Collective never holds funds. See [docs/swap.md](docs/swap.md).
 
 ## How it works
 

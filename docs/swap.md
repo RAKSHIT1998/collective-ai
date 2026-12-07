@@ -1,4 +1,4 @@
-# Swap (Base, real money, your own wallet)
+# Crypto and Swap (Base, real money, your own wallet)
 
 The Swap tab lets people swap tokens on Base from their own wallet: MetaMask,
 Coinbase Wallet, Rabby or any wallet the browser exposes (EIP-1193).
@@ -85,3 +85,54 @@ decimals were read from the token's contract on Base.
   you control, then rebuild. Fees arrive there directly.
 - Earning fees on trades may bring legal and tax obligations where you
   operate. Check them before promoting this widely.
+
+## Crypto tab: tokens like stocks
+
+The Crypto tab (`apps/web/lib/cryptoView.tsx`, logic in
+`apps/mobile/src/core/markets.ts`) shows the swap tokens like a stock app.
+
+- **List.** Price, 24-hour change, 24-hour volume and market cap for each
+  token. Sort by most traded, biggest gainers or market cap. Star tokens for
+  a **Watchlist**; **Your coins** shows the tokens in your wallet.
+- **Token page.** A candlestick chart for 1D (15-minute candles), 1W
+  (4-hour), 1M and 1Y (daily); hover to see open, high, low and close. Below
+  it: 24-hour volume, market cap on Base, pool liquidity and 24-hour change.
+  A warning shows when the main pool holds under $100K.
+- **Buy / Sell.** This is the Swap, embedded with the token preset: buy with
+  USDC, or sell for USDC (USDC itself trades against ETH). Same fees,
+  checks and disclosures as the Swap tab.
+- **What the crowd thinks.** Open Predict questions that mention the token
+  ("Ethereum" for ETH, "Bitcoin" for cbBTC) appear with their chance. Those
+  are points only.
+- **Portfolio.** Once the wallet is connected, balances are read from Base
+  directly and valued at current prices. Profit/loss uses average cost over
+  the swaps made through Collective **on this device**, recorded in the
+  browser's storage with the dollar values from each quote. Coins obtained
+  elsewhere have no cost, so they show no profit/loss.
+
+**Data.** GeckoTerminal's free public API (`api.geckoterminal.com`). Prices
+refresh every minute, and the last prices show at once while they load. If
+it's busy (it allows about 30 requests a minute), the page retries after
+10 seconds. A token's 24-hour change comes from its busiest pool, and only
+when the token is that pool's base token; stablecoins with no such pool
+show "stable". Market cap is GeckoTerminal's figure for the token on Base:
+for ETH (WETH) and cbBTC that's only the part on Base.
+
+**Added tokens.** VIRTUAL, WELL, BRETT, DEGEN and ZORA, each checked
+on-chain (symbol and decimals) and on GeckoTerminal.
+
+**Testing** (`apps/mobile/__tests__/markets.test.ts`, plus a browser run):
+
+- Unit tests parse real GeckoTerminal responses saved as fixtures: ETH priced
+  as WETH, the 24-hour change only from a pool where the token is base, and
+  candles ordered oldest first. They also cover the cost-basis maths:
+  average cost, realized and unrealized profit, stablecoins not tracked, and
+  sales of coins not bought here ignored.
+- Browser (headless Chromium, local build): real prices for all 12 tokens,
+  sorting and the watchlist, ETH's chart (96 candles for 1D, 42 for 1W, with
+  hover), and the two Predict questions about Ethereum on ETH's page.
+- A buy of VIRTUAL with 10 USDC through the test wallet: an exact 10 USDC
+  approval, then the swap to KyberSwap's router. The position (36.9 VIRTUAL,
+  average cost, profit/loss) and the portfolio total matched the made-up
+  balances at real prices.
+- The phone layout (iPhone 14) has no sideways scrolling.

@@ -24,10 +24,11 @@ import { AiButton } from '@/lib/ai/AiTools';
 import { EditInterests, MarketView, PayRequest, WalletView } from '@/lib/communityViews';
 import { PredictView } from '@/lib/predictViews';
 import { SwapView } from '@/lib/swapView';
+import { CryptoView } from '@/lib/cryptoView';
 
-type Tab = 'home' | 'explore' | 'predict' | 'spaces' | 'market' | 'wallet' | 'swap' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
+type Tab = 'home' | 'explore' | 'predict' | 'spaces' | 'market' | 'wallet' | 'swap' | 'crypto' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
 const NAV: { k: Tab | 'create'; ico: IconName; label: string }[] = [
-  { k: 'home', ico: 'home', label: 'Home' }, { k: 'explore', ico: 'search', label: 'Explore' }, { k: 'predict', ico: 'chart', label: 'Predict' },
+  { k: 'home', ico: 'home', label: 'Home' }, { k: 'explore', ico: 'search', label: 'Explore' }, { k: 'predict', ico: 'chart', label: 'Predict' }, { k: 'crypto', ico: 'trend', label: 'Crypto' },
   { k: 'spaces', ico: 'hash', label: 'Spaces' }, { k: 'market', ico: 'bag', label: 'Market' },
   { k: 'wallet', ico: 'wallet', label: 'Wallet' }, { k: 'swap', ico: 'swap', label: 'Swap' }, { k: 'discover', ico: 'flame', label: 'Discover' }, { k: 'messages', ico: 'send', label: 'Messages' },
   { k: 'groups', ico: 'users', label: 'Groups' }, { k: 'create', ico: 'plus', label: 'Create' }, { k: 'profile', ico: 'user', label: 'Profile' },
@@ -918,7 +919,7 @@ export default function CommunityPage() {
             <button className="ig-icon" onClick={() => go('spaces')} aria-label="Spaces"><Icon name="hash" /></button>
             <button className="ig-icon" onClick={() => go('market')} aria-label="Market"><Icon name="bag" /></button>
             <button className="ig-icon" onClick={() => go('wallet')} aria-label="Wallet"><Icon name="wallet" /></button>
-            <button className="ig-icon" onClick={() => go('swap')} aria-label="Swap"><Icon name="swap" /></button>
+            <button className="ig-icon" onClick={() => go('crypto')} aria-label="Crypto"><Icon name="trend" /></button>
             <button className="ig-icon" onClick={() => go('discover')} aria-label="Discover"><Icon name="flame" /></button>
             <button className="ig-icon" onClick={() => go('messages')} aria-label="Messages"><Icon name="send" /></button>
           </header>
@@ -930,6 +931,7 @@ export default function CommunityPage() {
                 : tab === 'spaces' ? <Spaces social={social} onPerson={openPerson} onTag={openTag} toast={toast} />
                 : tab === 'market' ? <MarketView social={social} onPerson={openPerson} onPay={payTo} toast={toast} />
                 : tab === 'swap' ? <SwapView toast={toast} />
+                : tab === 'crypto' ? <CryptoView social={social} toast={toast} />
                 : tab === 'wallet' ? <WalletView social={social} pay={pay} clearPay={() => setPay(null)} toast={toast} />
                 : tab === 'explore' ? <Explore social={social} onPerson={openPerson} tag={tag} setTag={setTag} toast={toast} />
                 : tab === 'discover' ? <DiscoverView social={social} onMessage={message} toast={toast} />

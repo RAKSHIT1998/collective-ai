@@ -9,6 +9,7 @@ import {
   BASE_CHAIN_HEX, BASE_EXPLORER, BASE_RPC, KYBER_ROUTER, TOKENS, allowanceData, approveData, balanceOfData, buildSwap, checkBuilt,
   decodeUint, feeConfig, feeOf, formatUnits, getQuote, isNative, minOut, parseUnits, spendable, valueLoss, venues,
 } from '@core/swap';
+import { saveFill } from '@core/markets';
 import { errText, useInterval } from './communityUi';
 
 interface Eip1193 {
@@ -33,11 +34,16 @@ async function waitReceipt(p: Eip1193, hash: string): Promise<boolean> {
   throw new Error('Still waiting for Base after 4 minutes. Check the transaction on Basescan.');
 }
 
-export function SwapView({ toast }: { toast: (s: string) => void }) {
+/** What a finished swap reports (token units, dollar values from the quote). */
+export interface SwapFill { account: string; hash: string; from: string; to: string; amountIn: number; amountOut: number; usdIn: number; usdOut: number }
+
+export function SwapView({ toast, initialFrom, initialTo, onSwapped, embedded }: {
+  toast: (s: string) => void; initialFrom?: string; initialTo?: string; onSwapped?: (f: SwapFill) => void; embedded?: boolean;
+}) {
   const [account, setAccount] = useState<string | null>(null);
   const [chain, setChain] = useState<string | null>(null);
-  const [from, setFrom] = useState<Token>(TOKENS[0]);
-  const [to, setTo] = useState<Token>(TOKENS[1]);
+  const [from, setFrom] = useState<Token>(() => TOKENS.find((t) => t.symbol === initialFrom) ?? TOKENS[0]);
+  const [to, setTo] = useState<Token>(() => TOKENS.find((t) => t.symbol === initialTo) ?? TOKENS[1]);
   const [text, setText] = useState('');
   const [slip, setSlip] = useState(50);
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -146,6 +152,16 @@ export function SwapView({ toast }: { toast: (s: string) => void }) {
       setStep('Waiting for Base…');
       const ok = await waitReceipt(p, hash);
       setDone({ hash, ok });
+      if (ok) {
+        const fill = {
+          account, hash, from: from.symbol, to: to.symbol,
+          amountIn: Number(amountIn) / 10 ** from.decimals, amountOut: Number(BigInt(b.amountOut)) / 10 ** to.decimals,
+          usdIn: Number(quote.summary.amountInUsd) || 0, usdOut: Number(quote.summary.amountOutUsd) || 0,
+        };
+        // Kept on this device only, for the profit/loss in Crypto → Portfolio.
+        try { saveFill(localStorage, account, { ...fill, at: Date.now() }); } catch { /* storage full or off */ }
+        onSwapped?.(fill);
+      }
       toast(ok ? 'Swap done' : 'The swap failed on Base; nothing was swapped');
       if (ok) setText('');
       void loadBalances();
@@ -174,14 +190,16 @@ export function SwapView({ toast }: { toast: (s: string) => void }) {
 
   return (
     <div className="sw">
-      <div className="fx-panel sw-card" data-test="swap">
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
-          <div>
-            <div className="fx-kicker">Swap · Base · real money</div>
-            <h2 style={{ margin: '4px 0 0' }}>Swap tokens from your own wallet</h2>
+      <div className={embedded ? 'sw-card' : 'fx-panel sw-card'} data-test="swap">
+        {embedded ? (account ? <span className="sw-acct" title={account}>{short(account)}{onBase ? ' · Base' : ' · other network'}</span> : null) : (
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <div>
+              <div className="fx-kicker">Swap · Base · real money</div>
+              <h2 style={{ margin: '4px 0 0' }}>Swap tokens from your own wallet</h2>
+            </div>
+            {account ? <span className="sw-acct" title={account}>{short(account)}{onBase ? ' · Base' : ' · other network'}</span> : null}
           </div>
-          {account ? <span className="sw-acct" title={account}>{short(account)}{onBase ? ' · Base' : ' · other network'}</span> : null}
-        </div>
+        )}
 
         <div className="sw-box">
           <div className="sw-lbl"><span>You pay</span>{bal !== undefined ? <button className="ig-link inline" onClick={() => setText(formatUnits(spendable(from, bal), from.decimals, from.decimals))}>Balance {formatUnits(bal, from.decimals)} · Max</button> : null}</div>
@@ -218,7 +236,7 @@ export function SwapView({ toast }: { toast: (s: string) => void }) {
         {done ? <div className={`sw-done ${done.ok ? 'ok' : 'bad'}`}>{done.ok ? 'Swapped.' : 'Failed on Base; nothing was swapped (the network fee was still paid).'} <a href={`${BASE_EXPLORER}/tx/${done.hash}`} target="_blank" rel="noreferrer">View on Basescan</a></div> : null}
       </div>
 
-      <div className="fx-panel sw-about">
+      {embedded ? <p className="sw-fine">From your own wallet via KyberSwap on Base. Collective fee {FEE ? '0.1%' : 'none'}, shown above before you confirm. Swaps are final and prices move fast; you can lose money. Not advice.</p> : <div className="fx-panel sw-about">
         <div className="fx-kicker">How this works</div>
         <ul>
           <li><b>Your wallet, your keys.</b> Collective never holds your tokens. Your wallet signs one transaction to <a href={`${BASE_EXPLORER}/address/${KYBER_ROUTER}`} target="_blank" rel="noreferrer">KyberSwap&rsquo;s router</a> on Base, which finds the best price across Base&rsquo;s exchanges and sends the result straight back to your wallet.</li>
@@ -227,7 +245,7 @@ export function SwapView({ toast }: { toast: (s: string) => void }) {
           <li><b>Risk.</b> Swaps are final and crypto prices move fast; you can lose money. This isn&rsquo;t advice. Check your country&rsquo;s rules and taxes before trading.</li>
           <li><b>Separate from Predict.</b> Predict uses points only; nothing here touches points, and points can&rsquo;t be swapped.</li>
         </ul>
-      </div>
+      </div>}
     </div>
   );
 }
