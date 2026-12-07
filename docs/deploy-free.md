@@ -66,6 +66,13 @@ after 30 days.
 
 ## Keeping the data: a free Neon database
 
+**In use since 2026-12-07.** The live relay keeps its data in Neon project
+"Collective" (`long-cloud-17703431`, branch `production`). That project is
+in AWS US East (Ohio), so each query from the Singapore relay crosses the
+Pacific: relay requests take about 0.2–0.4 s instead of a few
+milliseconds. A Neon project in AWS Asia Pacific (Singapore) would remove
+most of that.
+
 Set `DATABASE_URL` on the relay service to an outside Postgres and the
 relay uses it instead of the container's own: accounts, posts, photos and
 messages then survive restarts. Neon's free plan needs no card:

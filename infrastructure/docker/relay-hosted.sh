@@ -23,7 +23,9 @@ export HTTP_ADDR=":$PORT" P2P_KEY_FILE="$DATA/relay-p2p.key" P2P_LISTEN="${P2P_L
 /usr/local/bin/relay serve &
 RELAY=$!
 if [ "${NEWSBOT_ENABLED:-true}" != "false" ]; then
-  sleep 8 # the relay applies its migrations first
+  # newsbot also waits for the relay to answer (up to 2 minutes): with an
+  # outside database the migrations take longer than this.
+  sleep 8
   NEWSBOT_RELAYS="http://127.0.0.1:$PORT" NEWSBOT_DIR="$DATA/newsbot" /usr/local/bin/newsbot run &
 fi
 wait "$RELAY"

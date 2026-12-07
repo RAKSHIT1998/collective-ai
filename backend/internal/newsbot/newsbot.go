@@ -193,6 +193,7 @@ type Runner struct {
 	// feeds' content, so they must not reach the bot's own network.
 	LocalImages bool
 	HTTP        *http.Client
+	StartWait   time.Duration // how long Run waits for a relay at start; <0: don't wait (default 2m)
 	Now         func() time.Time
 	Log         func(format string, args ...any)
 
@@ -423,8 +424,11 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 	return posted, errors.Join(errs...)
 }
 
-// Run posts every interval until ctx ends.
+// Run posts every interval until ctx ends. It first waits (up to
+// StartWait) for a relay to answer, so a bot started next to its relay
+// doesn't spend its first run on a relay still applying migrations.
 func (r *Runner) Run(ctx context.Context, every time.Duration) {
+	r.waitForRelay(ctx)
 	for {
 		n, err := r.RunOnce(ctx)
 		if err != nil {
@@ -435,6 +439,38 @@ func (r *Runner) Run(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-time.After(every):
+		}
+	}
+}
+
+// waitForRelay returns once any relay answers /v1/relay/info, ctx ends or
+// StartWait (default two minutes) passes.
+func (r *Runner) waitForRelay(ctx context.Context) {
+	wait := r.StartWait
+	if wait == 0 {
+		wait = 2 * time.Minute
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		for _, base := range r.Relays {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/relay/info", nil)
+			if err != nil {
+				continue
+			}
+			if resp, err := r.client().Do(req); err == nil {
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return
+				}
+			}
+		}
+		if wait < 0 || time.Now().After(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
 		}
 	}
 }
