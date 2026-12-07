@@ -132,3 +132,56 @@ func TestSettle(t *testing.T) {
 		t.Fatal(yes, no, beat, ev)
 	}
 }
+
+// CoinGecko rate-limits shared addresses (it did on Render): the bot then
+// asks and answers from Coinbase Exchange's public prices instead.
+func TestDailyCallsBotFallsBackToCoinbase(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	var clock atomic.Int64
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	clock.Store(day.Add(3 * time.Hour).Unix())
+	now := func() time.Time { return time.Unix(clock.Load(), 0) }
+	var geckoCalls atomic.Int64
+	gecko := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		geckoCalls.Add(1)
+		w.WriteHeader(429)
+	}))
+	defer gecko.Close()
+	cb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		prod := strings.Split(r.URL.Path, "/")[2]
+		price := map[string]float64{"BTC-USD": 91234.5, "ETH-USD": 3004.2, "SOL-USD": 140.5}[prod]
+		if strings.HasSuffix(r.URL.Path, "/ticker") {
+			fmt.Fprintf(w, `{"price":"%g"}`, price)
+			return
+		}
+		start, _ := time.Parse(time.RFC3339, r.URL.Query().Get("start"))
+		at := start.Add(15 * time.Minute).Unix() // the answer time
+		fmt.Fprintf(w, `[[%d,1,1,%g,1,1],[%d,1,1,%g,1,1]]`, at+300, price*2, at, price*0.9)
+	}))
+	defer cb.Close()
+
+	svc := &community.Service{DB: openSchema(t, ctx, "predictbot_cb"), Now: now}
+	mux := http.NewServeMux()
+	(&community.RelayAPI{Svc: svc, Name: "relay", PowBits: testPowBits}).Mount(mux)
+	relay := httptest.NewServer(httpx.RelayCORS(mux))
+	defer relay.Close()
+	r := &newsbot.Runner{Relays: []string{relay.URL}, KeyDir: t.TempDir(), Now: now, PriceAPI: gecko.URL, CoinbaseAPI: cb.URL, RetryWait: time.Millisecond, Predictions: true}
+	if n, err := r.RunPredictions(ctx); err != nil || n != 3 {
+		t.Fatalf("ask: %d %v", n, err)
+	}
+	if geckoCalls.Load() != 2 {
+		t.Fatalf("CoinGecko should be tried once and retried once, got %d calls", geckoCalls.Load())
+	}
+	clock.Store(day.Add(24*time.Hour + 20*time.Minute).Unix())
+	if n, err := r.RunPredictions(ctx); err != nil || n != 6 {
+		t.Fatalf("answer: %d %v", n, err)
+	}
+	all, _ := json.Marshal(relayClient{t, relay.URL}.get("/v1/relay/predictions?since=0")["data"])
+	// Bitcoin at the answer time: 91234.5*0.9 = 82111 < 91200, so "no".
+	if !strings.Contains(string(all), "Coinbase price: $82,111, not above $91,200") {
+		t.Fatalf("answers: %s", all)
+	}
+}

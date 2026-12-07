@@ -196,7 +196,9 @@ type Runner struct {
 	StartWait   time.Duration // how long Run waits for a relay at start; <0: don't wait (default 2m)
 	// Predictions runs the Daily Calls bot (PredictBot) on each run.
 	Predictions bool
-	PriceAPI    string // CoinGecko API base (default https://api.coingecko.com/api/v3)
+	PriceAPI    string        // CoinGecko API base (default https://api.coingecko.com/api/v3)
+	CoinbaseAPI string        // Coinbase Exchange API base, the fallback (default https://api.exchange.coinbase.com)
+	RetryWait   time.Duration // wait before retrying a rate-limited price request (default 20s)
 	Now         func() time.Time
 	Log         func(format string, args ...any)
 

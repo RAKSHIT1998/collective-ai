@@ -101,8 +101,9 @@ Limits:
 - On Render's free plan the relay and the bot sleep after 15 idle minutes, so
   a round is only asked once someone has woken the relay that day. An answer
   can come late; it still uses the price at midnight.
-- This sandbox can't reach CoinGecko. The bot was tested against a local
-  stand-in serving made-up prices; the live run is the first real one.
+- This sandbox can't reach CoinGecko or Coinbase. The bot was tested against
+  local stand-ins serving made-up prices, including one where CoinGecko
+  always refuses.
 
 ## Spaces
 

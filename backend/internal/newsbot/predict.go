@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,7 +55,37 @@ func (r *Runner) priceAPI() string {
 	return "https://api.coingecko.com/api/v3"
 }
 
+func (r *Runner) coinbaseAPI() string {
+	if r.CoinbaseAPI != "" {
+		return strings.TrimRight(r.CoinbaseAPI, "/")
+	}
+	return "https://api.exchange.coinbase.com"
+}
+
+// coinbaseProduct is Coinbase Exchange's USD market for a CoinGecko coin id.
+var coinbaseProduct = map[string]string{"bitcoin": "BTC-USD", "ethereum": "ETH-USD", "solana": "SOL-USD"}
+
 func (r *Runner) getJSON(ctx context.Context, u string, out any) error {
+	err := r.getJSONOnce(ctx, u, out)
+	if err != nil && strings.Contains(err.Error(), "HTTP 429") { // rate limited: one more try shortly
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.retryWait()):
+		}
+		err = r.getJSONOnce(ctx, u, out)
+	}
+	return err
+}
+
+func (r *Runner) retryWait() time.Duration {
+	if r.RetryWait > 0 {
+		return r.RetryWait
+	}
+	return 20 * time.Second
+}
+
+func (r *Runner) getJSONOnce(ctx context.Context, u string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
 		return err
@@ -72,8 +103,35 @@ func (r *Runner) getJSON(ctx context.Context, u string, out any) error {
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
 }
 
-// prices returns current USD prices for coin ids.
-func (r *Runner) prices(ctx context.Context, ids []string) (map[string]float64, error) {
+// prices returns current USD prices for coin ids: CoinGecko's, or
+// Coinbase's when CoinGecko refuses (it rate-limits shared addresses).
+func (r *Runner) prices(ctx context.Context, ids []string) (map[string]float64, string, error) {
+	m, err := r.geckoPrices(ctx, ids)
+	if err == nil {
+		return m, "CoinGecko", nil
+	}
+	m = map[string]float64{}
+	for _, id := range ids {
+		var t struct {
+			Price string `json:"price"`
+		}
+		prod, ok := coinbaseProduct[id]
+		if !ok {
+			return nil, "", err
+		}
+		if e2 := r.getJSON(ctx, r.coinbaseAPI()+"/products/"+prod+"/ticker", &t); e2 != nil {
+			return nil, "", errors.Join(err, e2)
+		}
+		p, e2 := strconv.ParseFloat(t.Price, 64)
+		if e2 != nil || p <= 0 {
+			return nil, "", errors.Join(err, fmt.Errorf("coinbase %s: bad price %q", prod, t.Price))
+		}
+		m[id] = p
+	}
+	return m, "Coinbase", nil
+}
+
+func (r *Runner) geckoPrices(ctx context.Context, ids []string) (map[string]float64, error) {
 	var out map[string]struct {
 		USD float64 `json:"usd"`
 	}
@@ -91,9 +149,36 @@ func (r *Runner) prices(ctx context.Context, ids []string) (map[string]float64, 
 	return m, nil
 }
 
-// priceAt returns the USD price nearest to t (within priceWindow), from
-// CoinGecko's price history. ok is false when there is none (yet).
-func (r *Runner) priceAt(ctx context.Context, id string, t time.Time) (float64, bool, error) {
+// priceAt returns the USD price nearest to t (within priceWindow) and its
+// source: CoinGecko's price history, or Coinbase's 5-minute candles when
+// CoinGecko refuses. ok is false when there is none (yet).
+func (r *Runner) priceAt(ctx context.Context, id string, t time.Time) (float64, bool, string, error) {
+	p, ok, err := r.geckoPriceAt(ctx, id, t)
+	if err == nil {
+		return p, ok, "CoinGecko", nil
+	}
+	prod, known := coinbaseProduct[id]
+	if !known {
+		return 0, false, "", err
+	}
+	// Candles: [time, low, high, open, close, volume]; the opening price of
+	// the candle that starts at t is the price at t.
+	var candles [][6]float64
+	u := fmt.Sprintf("%s/products/%s/candles?granularity=300&start=%s&end=%s", r.coinbaseAPI(), prod,
+		url.QueryEscape(t.Add(-priceWindow).UTC().Format(time.RFC3339)), url.QueryEscape(t.Add(priceWindow).UTC().Format(time.RFC3339)))
+	if e2 := r.getJSON(ctx, u, &candles); e2 != nil {
+		return 0, false, "", errors.Join(err, e2)
+	}
+	best, bestGap := 0.0, math.Inf(1)
+	for _, c := range candles {
+		if gap := math.Abs(c[0] - float64(t.Unix())); gap <= priceWindow.Seconds() && gap < bestGap && c[3] > 0 {
+			best, bestGap = c[3], gap
+		}
+	}
+	return best, bestGap <= priceWindow.Seconds(), "Coinbase", nil
+}
+
+func (r *Runner) geckoPriceAt(ctx context.Context, id string, t time.Time) (float64, bool, error) {
 	var out struct {
 		Prices [][2]float64 `json:"prices"` // [ms, price]
 	}
@@ -148,7 +233,7 @@ func DailyQuestions(now time.Time, price map[string]float64) []cp.Prediction {
 		qs = append(qs, cp.Prediction{
 			Q:      fmt.Sprintf("Will %s be above %s at 00:00 UTC on %s?", c.Name, usd(line), when),
 			Closes: closes, Resolves: resolves,
-			Rule: fmt.Sprintf("Yes if CoinGecko's %s/USD price nearest to 00:00 UTC on %s (within 15 minutes) is above %s. Bets close at 18:00 UTC. Answered automatically by @%s; void if no price is published.",
+			Rule: fmt.Sprintf("Yes if CoinGecko's %s/USD price nearest to 00:00 UTC on %s (within 15 minutes) is above %s; Coinbase's price at that time if CoinGecko is unavailable. Bets close at 18:00 UTC. Answered automatically by @%s; void if no price is published.",
 				c.Name, when, usd(line), PredictBot.Handle),
 			Oracle: &cp.Oracle{Feed: "coingecko", Asset: c.ID, Op: "above", Value: decimal(line)},
 		})
@@ -157,7 +242,7 @@ func DailyQuestions(now time.Time, price map[string]float64) []cp.Prediction {
 	qs = append(qs, cp.Prediction{
 		Q:      fmt.Sprintf("Will %s beat %s today? (%% change until 00:00 UTC on %s)", a.Name, b.Name, when),
 		Closes: closes, Resolves: resolves,
-		Rule: fmt.Sprintf("Yes if %s's CoinGecko USD price rises more (or falls less) than %s's, from the prices when this was asked (%s %s, %s %s) to the prices nearest 00:00 UTC on %s. Answered automatically by @%s.",
+		Rule: fmt.Sprintf("Yes if %s's USD price rises more (or falls less) than %s's, from the prices when this was asked (%s %s, %s %s) to the prices nearest 00:00 UTC on %s, from CoinGecko (or Coinbase if CoinGecko is unavailable). Answered automatically by @%s.",
 			a.Name, b.Name, a.Name, usd(price[a.ID]), b.Name, usd(price[b.ID]), when, PredictBot.Handle),
 		Oracle: &cp.Oracle{Feed: "coingecko", Asset: a.ID, Op: "beats", Vs: b.ID, AssetStart: decimal(price[a.ID]), VsStart: decimal(price[b.ID])},
 	})
@@ -219,11 +304,12 @@ func (r *Runner) RunPredictions(ctx context.Context) (int, error) {
 		at := time.Unix(p.Resolves, 0)
 		end := map[string]float64{}
 		missing := false
+		source := ""
 		for _, id := range []string{p.Oracle.Asset, p.Oracle.Vs} {
 			if id == "" {
 				continue
 			}
-			price, ok, err := r.priceAt(ctx, id, at)
+			price, ok, src, err := r.priceAt(ctx, id, at)
 			if err != nil {
 				errs = append(errs, err)
 				missing = true
@@ -234,14 +320,19 @@ func (r *Runner) RunPredictions(ctx context.Context) (int, error) {
 				break
 			}
 			end[id] = price
+			if source == "" || source == src {
+				source = src
+			} else {
+				source = "CoinGecko and Coinbase"
+			}
 		}
 		outcome, evidence := "", ""
 		switch {
 		case !missing:
 			outcome, evidence = Settle(p.Oracle, end)
-			evidence += " Price at " + at.UTC().Format("15:04 UTC, 2 Jan 2006") + "."
+			evidence = strings.Replace(evidence, "CoinGecko", source, 1) + " Price at " + at.UTC().Format("15:04 UTC, 2 Jan 2006") + "."
 		case now.After(at.Add(voidAfter)):
-			outcome, evidence = "void", "No CoinGecko price was found near the answer time, so every stake is refunded."
+			outcome, evidence = "void", "No CoinGecko or Coinbase price was found near the answer time, so every stake is refunded."
 		default:
 			continue // try again on the next run
 		}
@@ -262,11 +353,13 @@ func (r *Runner) RunPredictions(ctx context.Context) (int, error) {
 		}
 	}
 	if !asked && now.UTC().Hour() < lastAskHour {
-		ids := []string{dailyPair[0].ID, dailyPair[1].ID}
-		for _, c := range dailyCoins {
-			ids = append(ids, c.ID)
+		var ids []string
+		for _, c := range append(dailyCoins, dailyPair[:]...) {
+			if !slices.Contains(ids, c.ID) {
+				ids = append(ids, c.ID)
+			}
 		}
-		price, err := r.prices(ctx, ids)
+		price, _, err := r.prices(ctx, ids)
 		if err != nil {
 			return n, errors.Join(append(errs, err)...)
 		}
