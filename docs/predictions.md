@@ -1,0 +1,121 @@
+# Predict (points only) and Spaces
+
+## Predict
+
+People ask yes/no questions and others call **Yes** or **No** with
+**points**.
+
+Points are a game score:
+
+- They can't be bought, sold, cashed out or sent to anyone.
+- No money is involved anywhere, and nothing here takes payment.
+
+Real-money betting is deliberately **not** built: it is gambling, which needs
+a licence in most countries, and it would expose people to losses.
+
+### Events
+
+Three event kinds are added to the community protocol
+(`network/community/community.go`), signed like every other event:
+
+| Kind | Fields | Meaning |
+|---|---|---|
+| `predict` | `channel`: crypto, sports, world, tech, culture or fun; `content`: JSON `{q, closes, resolves, rule, oracle?}` | A question. Bets close at `closes` (at least 1 minute and at most 90 days after it is asked). The author answers it at or after `closes`, by `resolves` at the latest (within 30 days). |
+| `bet` | `reply_to`: the question; `channel`: `yes` or `no`; `content`: points, 1–10000 | A call. |
+| `resolve` | `reply_to`: the question; `channel`: `yes`, `no` or `void`; `content`: evidence (up to 500 characters) | The answer. |
+
+### What relays enforce
+
+Every relay checks these rules for events however they arrive: published,
+submitted by an account, or gossiped from another relay
+(`backend/internal/community/predictions.go`):
+
+- **Bets.** A bet must name a question the relay has. It must be dated
+  between the question's creation and its close. It must also *arrive*
+  before the close, with the 10-minute clock-skew margin. So nobody can
+  backdate a bet once the answer is known.
+- **Answers.** Only the question's author can answer it, once, after it
+  closes.
+- **Deletions.** Questions, bets and answers can't be deleted, so a losing
+  bet can't be withdrawn.
+
+### What clients compute
+
+There is no score server. Each browser fetches the signed events
+(`GET /v1/relay/predictions?since=` from every relay, merged and
+signature-checked). It then replays them in time order with the same rules
+(`apps/mobile/src/core/predict.ts`), so every browser gets the same table:
+
+- **Seasons.** A season is a calendar month (UTC). Everyone starts it with
+  1000 points.
+- **Daily bonus.** The first call of each UTC day adds 100 points.
+- **Which bets count.** A bet counts only if the bettor had the points at
+  that moment.
+- **Payouts.** When the author answers, the winning side gets its stakes back
+  and shares the losing side's points in proportion to its stakes. Fractions
+  of a point are dropped.
+- **Refunds.** A `void` answer refunds every stake, and so does a question
+  that nobody took the other side of. An unanswered question keeps its
+  stakes locked.
+- **Displayed chance.** The "% yes" shown is `(yes + 50) / (yes + no + 100)`,
+  so one bet can't swing it to 0 or 100.
+- **Extras.** Streaks are consecutive days with a call. The badges are 3- or
+  7-day streak, Sharp (5+ wins at 60%+), High roller (a 1000+ point call) and
+  Against the crowd (won a call made when the pool said 30% or less). The
+  top 10 get a title: Oracle, Seer or Sharp caller.
+
+### Trust: what this does and doesn't guarantee
+
+- An author can answer their own question dishonestly. Their answer is
+  signed and public, so everyone can see who answered what. The page tells
+  people to judge askers by their answers.
+- Someone can make many keys to collect starting points. Each key needs
+  proof of work per event, but nothing stops this outright. Points are worth
+  nothing, so the only prize is the leaderboard.
+- A relay that is down while a question closes can't take late bets.
+  Different relays can hold different subsets of events until they sync, so
+  two browsers on different relays can briefly see different tables.
+
+## Daily Calls bot
+
+`@dailycalls` is an automated account, labelled as a bot on its profile and
+on every question. It runs inside `cmd/newsbot` (turn it off with
+`NEWSBOT_PREDICTIONS=off`).
+
+- **Asking.** Each UTC day before 16:00 it asks three crypto questions:
+  - Bitcoin above a line;
+  - Ethereum above a line;
+  - "Will Solana beat Ethereum today?".
+
+  Each line is the current price, rounded. Bets close at 18:00 UTC.
+- **Answering.** After 00:00 UTC it answers from CoinGecko's public price
+  history: the price nearest midnight, within 15 minutes. The evidence quotes
+  the prices.
+- **No price.** If no price is published within a day, it answers `void` and
+  every stake is refunded.
+
+Limits:
+
+- Only crypto prices: there is no free, reliable public source wired in for
+  sports results. Cricket and other questions are asked by people.
+- On Render's free plan the relay and the bot sleep after 15 idle minutes, so
+  a round is only asked once someone has woken the relay that day. An answer
+  can come late; it still uses the price at midnight.
+- This sandbox can't reach CoinGecko. The bot was tested against a local
+  stand-in serving made-up prices; the live run is the first real one.
+
+## Spaces
+
+Spaces are open topic rooms (`/cricket`, `/ai`, …) built on channel posts,
+which the protocol already had:
+
+- A space is just a name. Anyone starts one by posting in it, every relay
+  carries it, and nobody owns it or can close it.
+- The Spaces tab lists the spaces active on your relays in the last 30 days,
+  merged, plus the default ones.
+- Moderation works as for any post: authors can delete their own posts, and
+  relays that follow network moderation drop removed ones.
+
+Fixed along the way: the relay's channel list failed with an internal error
+as soon as anyone had a timeline post (posts with no channel). It now leaves
+those out. A regression test is in `backend/tests/predict_test.go`.

@@ -13,6 +13,8 @@ OpenAI-compatible API on top of the same network.
 
 **On-device AI:** translate, summarise and suggest replies under any post, with a small open model that runs in your browser. Posts are never sent to an AI server. See [docs/ai.md](docs/ai.md).
 
+**Predict and Spaces:** call Yes or No on questions with points (a monthly game score: no money, nothing to buy or cash out), climb a leaderboard every browser computes from signed events, and join open topic rooms nobody owns. A labelled bot asks daily crypto questions and answers them from public prices. See [docs/predictions.md](docs/predictions.md).
+
 ## How it works
 
 ```

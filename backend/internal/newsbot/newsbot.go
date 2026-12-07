@@ -194,6 +194,9 @@ type Runner struct {
 	LocalImages bool
 	HTTP        *http.Client
 	StartWait   time.Duration // how long Run waits for a relay at start; <0: don't wait (default 2m)
+	// Predictions runs the Daily Calls bot (PredictBot) on each run.
+	Predictions bool
+	PriceAPI    string // CoinGecko API base (default https://api.coingecko.com/api/v3)
 	Now         func() time.Time
 	Log         func(format string, args ...any)
 
@@ -435,6 +438,13 @@ func (r *Runner) Run(ctx context.Context, every time.Duration) {
 			r.logf("newsbot: %v", err)
 		}
 		r.logf("newsbot: posted %d headlines", n)
+		if r.Predictions {
+			n, err := r.RunPredictions(ctx)
+			if err != nil {
+				r.logf("newsbot: predictions: %v", err)
+			}
+			r.logf("newsbot: published %d prediction events", n)
+		}
 		select {
 		case <-ctx.Done():
 			return

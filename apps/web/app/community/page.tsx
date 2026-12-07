@@ -22,10 +22,12 @@ import { ThemeSwitch, useTheme } from '@/lib/theme';
 import { Avatar, Img, Modal, RichText, ago, errText, nameOf, toJpeg, useInterval } from '@/lib/communityUi';
 import { AiButton } from '@/lib/ai/AiTools';
 import { EditInterests, MarketView, PayRequest, WalletView } from '@/lib/communityViews';
+import { PredictView } from '@/lib/predictViews';
 
-type Tab = 'home' | 'explore' | 'market' | 'wallet' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
+type Tab = 'home' | 'explore' | 'predict' | 'spaces' | 'market' | 'wallet' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
 const NAV: { k: Tab | 'create'; ico: IconName; label: string }[] = [
-  { k: 'home', ico: 'home', label: 'Home' }, { k: 'explore', ico: 'search', label: 'Explore' }, { k: 'market', ico: 'bag', label: 'Market' },
+  { k: 'home', ico: 'home', label: 'Home' }, { k: 'explore', ico: 'search', label: 'Explore' }, { k: 'predict', ico: 'chart', label: 'Predict' },
+  { k: 'spaces', ico: 'hash', label: 'Spaces' }, { k: 'market', ico: 'bag', label: 'Market' },
   { k: 'wallet', ico: 'wallet', label: 'Wallet' }, { k: 'discover', ico: 'flame', label: 'Discover' }, { k: 'messages', ico: 'send', label: 'Messages' },
   { k: 'groups', ico: 'users', label: 'Groups' }, { k: 'create', ico: 'plus', label: 'Create' }, { k: 'profile', ico: 'user', label: 'Profile' },
 ];
@@ -199,6 +201,59 @@ function Feed({ social, load, onPerson, onTag, top, empty, toast }: {
             <PostCard key={i.event.id} item={i} stats={stats.get((i.original ?? i).event.id)} social={social} onPerson={onPerson} onTag={onTag} onChanged={refresh} toast={toast} />
           ))}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- spaces
+
+/** Open topic spaces: anyone starts one by posting in it; nobody owns it. */
+function Spaces({ social, onPerson, onTag, toast }: { social: SocialClient; onPerson: (k: string) => void; onTag: (t: string) => void; toast: (s: string) => void }) {
+  const [list, setList] = useState<{ name: string; posts: number; last: number }[] | null>(null);
+  const [space, setSpace] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [v, setV] = useState(0);
+  const loadList = useCallback(async () => { try { setList(await social.spaces()); } catch (e) { toast(errText(e)); setList((l) => l ?? []); } }, [social, toast]);
+  useEffect(() => { void loadList(); }, [loadList]);
+  const load = useCallback(() => social.spacePosts(space ?? 'general'), [social, space, v]);
+  const clean = name.trim().toLowerCase().replace(/^[#/]+/, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '').slice(0, 32);
+  if (!space) {
+    return (
+      <div className="fx-feed">
+        <div className="fx-panel fx-edge" style={{ padding: 18 }}>
+          <div className="fx-kicker">Spaces</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>Open rooms for any topic</div>
+          <p style={{ color: 'var(--fx-muted)', fontSize: 14 }}>A space is just a name. Anyone can start one by posting in it, every relay carries it, and nobody owns it or can shut it down.</p>
+          <form className="row" style={{ gap: 8, flexWrap: 'nowrap' }} onSubmit={(e) => { e.preventDefault(); if (clean) setSpace(clean); }}>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Find or start a space, e.g. cricket" aria-label="Space name" maxLength={40} />
+            <button className="fx-btn small" disabled={!clean}>Open</button>
+          </form>
+        </div>
+        {list === null ? <div className="ig-empty">Loading spaces from relays…</div> : (
+          <div className="sp-grid">
+            {list.map((c) => (
+              <button key={c.name} className="fx-panel sp-card" onClick={() => setSpace(c.name)}>
+                <b>/{c.name}</b>
+                <span>{c.posts ? `${c.posts} post${c.posts === 1 ? '' : 's'} this month` : 'quiet: be the first'}{c.last ? ` · ${ago(c.last)}` : ''}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <Feed social={social} load={load} onPerson={onPerson} onTag={onTag} toast={toast} empty={`Nothing in /${space} yet. Say something!`}
+      top={(
+        <div className="fx-panel" style={{ padding: 14 }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <button className="ig-link inline" onClick={() => { setSpace(null); void loadList(); }}>← All spaces</button>
+            <b>/{space}</b>
+          </div>
+          <Composer compact placeholder={`Post in /${space}…`} onSend={async (t, p) => {
+            try { await social.postToSpace(space, t, p); toast(`Posted in /${space}`); setV((x) => x + 1); } catch (e) { toast(errText(e)); throw e; }
+          }} />
+        </div>
+      )} />
   );
 }
 
@@ -788,7 +843,7 @@ function SignedOut({ onReady }: { onReady: (id: CommunityIdentity) => void }) {
 export default function CommunityPage() {
   const [id, setId] = useState<CommunityIdentity | null | undefined>(undefined);
   const [handle, setHandleState] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('home');
+  const [tab, setTab] = useState<Tab>(() => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('predict') ? 'predict' : 'home'));
   const [pay, setPay] = useState<PayRequest | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [person, setPerson] = useState<string | null>(null);
@@ -836,7 +891,7 @@ export default function CommunityPage() {
     );
   }
   const meAuthor = social.author(social.me);
-  const wide = tab === 'market' || tab === 'settings' || tab === 'profile' || tab === 'wallet';
+  const wide = tab === 'market' || tab === 'predict' || tab === 'settings' || tab === 'profile' || tab === 'wallet';
   return (
     <CreateCtx.Provider value={ctx}>
       <div className="fx ig">
@@ -859,6 +914,8 @@ export default function CommunityPage() {
 
           <header className="ig-top">
             <Wordmark size={24} />
+            <button className="ig-icon" onClick={() => go('spaces')} aria-label="Spaces"><Icon name="hash" /></button>
+            <button className="ig-icon" onClick={() => go('market')} aria-label="Market"><Icon name="bag" /></button>
             <button className="ig-icon" onClick={() => go('wallet')} aria-label="Wallet"><Icon name="wallet" /></button>
             <button className="ig-icon" onClick={() => go('discover')} aria-label="Discover"><Icon name="flame" /></button>
             <button className="ig-icon" onClick={() => go('messages')} aria-label="Messages"><Icon name="send" /></button>
@@ -867,6 +924,8 @@ export default function CommunityPage() {
           <div className="ig-main">
             <main className={`ig-col ${wide ? '' : 'narrow'}`} style={{ padding: undefined }}>
               {tab === 'home' ? <HomeFeed social={social} onPerson={openPerson} onTag={openTag} toast={toast} />
+                : tab === 'predict' ? <PredictView social={social} onPerson={openPerson} toast={toast} />
+                : tab === 'spaces' ? <Spaces social={social} onPerson={openPerson} onTag={openTag} toast={toast} />
                 : tab === 'market' ? <MarketView social={social} onPerson={openPerson} onPay={payTo} toast={toast} />
                 : tab === 'wallet' ? <WalletView social={social} pay={pay} clearPay={() => setPay(null)} toast={toast} />
                 : tab === 'explore' ? <Explore social={social} onPerson={openPerson} tag={tag} setTag={setTag} toast={toast} />
@@ -902,7 +961,7 @@ export default function CommunityPage() {
           </div>
 
           <nav className="ig-tabbar" aria-label="Main">
-            {(['home', 'explore', 'create', 'market', 'profile'] as const).map((k) => {
+            {(['home', 'explore', 'create', 'predict', 'profile'] as const).map((k) => {
               const n = NAV.find((x) => x.k === k)!;
               return (
                 <button key={k} onClick={() => navTo(k)} aria-label={n.label} aria-current={isOn(k) ? 'page' : undefined}>

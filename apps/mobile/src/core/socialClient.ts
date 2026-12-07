@@ -7,12 +7,13 @@
 // (including the DMs this phone sent, which it can also decrypt), and a
 // restored key backup brings groups and matches back.
 import {
-  CommunityEvent, CommunityIdentity, Discover, DmImage, GroupInvite, Profile, RandomBytes, decryptBlob, decryptDmPayload, deleteEvent,
+  CHANNEL_RE, CommunityEvent, CommunityIdentity, Discover, DmImage, GroupInvite, Profile, RandomBytes, decryptBlob, decryptDmPayload, deleteEvent,
   dmPeer, encryptBlob, parsePost, parseProfile, postContent, postEvent, profileEvent, sealDm,
 } from './community';
 import { RelayPool } from './relays';
 import { DeviceState, DeviceStore, PrekeyTarget, isDmV2, liveTargets, newDevice, openDmV2, prekeyEvent, rotate, sealDmV2 } from './forwardSecrecy';
 import { Listing, MarketCategory, MarketItem, listingEvent, parseListing } from './market';
+import { Board, Outcome, Prediction, PredictCategory, Side, betEvent, buildBoard, predictionEvent, resolveEvent, seasonOf } from './predict';
 import {
   GroupMessage, followEvent, groupMessageEvent, matches, newGroup, openGroupMessage, reactionEvent, rekeyGroup, repostEvent, storyEvent, storyLive,
 } from './social';
@@ -180,6 +181,73 @@ export class SocialClient {
     const seen = new Map<string, FeedItem>();
     for (const r of lists) if (r.status === 'fulfilled') for (const i of r.value) if (!seen.has(i.event.id)) seen.set(i.event.id, i);
     return [...seen.values()].sort((a, b) => b.event.created_at - a.event.created_at).slice(0, 100);
+  }
+
+  // -------------------------------------------------------------- spaces
+
+  /**
+   * Spaces are open topic channels: anyone can start one by posting in it,
+   * and every relay lists the ones active on it. Merged across relays, the
+   * busiest first. No one owns a space or can close it.
+   */
+  async spaces(): Promise<{ name: string; posts: number; last: number }[]> {
+    const out = new Map<string, { name: string; posts: number; last: number }>();
+    for (const r of await this.pool.gather<{ data: { name: string; posts_30d: number; last_post_at: number }[] }>('/v1/relay/channels')) {
+      for (const c of r.data ?? []) {
+        if (!c.name || !CHANNEL_RE.test(c.name)) continue;
+        const cur = out.get(c.name) ?? { name: c.name, posts: 0, last: 0 };
+        cur.posts = Math.max(cur.posts, c.posts_30d ?? 0); // relays share posts, so the largest count is the closest
+        cur.last = Math.max(cur.last, c.last_post_at ?? 0);
+        out.set(c.name, cur);
+      }
+    }
+    return [...out.values()].sort((a, b) => b.posts - a.posts || b.last - a.last || a.name.localeCompare(b.name));
+  }
+
+  async spacePosts(name: string, before?: number): Promise<FeedItem[]> {
+    const evs = await this.pool.events(`/v1/relay/channels/${q(name)}/posts${before ? `?before=${before}` : ''}`);
+    return this.toItems(evs.filter((e) => e.kind === 'post' && e.channel === name && !e.reply_to));
+  }
+
+  async postToSpace(name: string, text: string, images: Uint8Array[] = []): Promise<CommunityEvent> {
+    const ev = postEvent(this.identity(), name, postContent(text, await this.uploadPublic(images)), nowSec());
+    await this.pool.publish(ev);
+    return ev;
+  }
+
+  // --------------------------------------------------------- predictions
+
+  /**
+   * This season's predictions, bets and answers from every relay, replayed
+   * into odds, balances and the leaderboard on this device (predict.ts).
+   * Points only: nothing here involves money.
+   */
+  async predictions(seasonAt = nowSec()): Promise<Board> {
+    // Questions asked late last month can still take bets this month.
+    const since = seasonOf(seasonAt).start - 31 * 86400;
+    const evs = await this.pool.events(`/v1/relay/predictions?since=${since}`);
+    const board = buildBoard(evs, nowSec(), seasonAt);
+    await this.loadProfiles([...new Set([...board.markets.map((m) => m.event.pubkey), ...board.ranking.slice(0, 50).map((p) => p.pubkey)])]);
+    return board;
+  }
+
+  async ask(category: PredictCategory, p: Prediction): Promise<CommunityEvent> {
+    const ev = predictionEvent(this.identity(), category, p, nowSec());
+    await this.pool.publish(ev);
+    return ev;
+  }
+
+  async bet(predictionId: string, side: Side, points: number): Promise<CommunityEvent> {
+    const ev = betEvent(this.identity(), predictionId, side, points, nowSec());
+    await this.pool.publish(ev);
+    return ev;
+  }
+
+  /** Answers one of this account's own questions (after it closes). */
+  async answer(predictionId: string, outcome: Outcome, evidence: string): Promise<CommunityEvent> {
+    const ev = resolveEvent(this.identity(), predictionId, outcome, evidence, nowSec());
+    await this.pool.publish(ev);
+    return ev;
   }
 
   // -------------------------------------------------------------- market

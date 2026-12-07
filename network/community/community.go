@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,92 @@ const (
 	KindListing  = "listing"  // channel: market category; content: JSON Listing; removed with a delete
 	KindAccount  = "account"  // channel: username; content: JSON Account (the key, encrypted on device); the newest per author counts
 	KindPrekey   = "prekey"   // channel: device id; content: JSON Prekey, a short-lived DM key of one of the author's devices
+	KindPredict  = "predict"  // channel: prediction category; content: JSON Prediction (a yes/no question, for points only)
+	KindBet      = "bet"      // reply_to: the prediction; channel: "yes" or "no"; content: points staked, as a whole number
+	KindResolve  = "resolve"  // reply_to: the prediction; channel: "yes", "no" or "void"; content: the evidence. Only the prediction's author's counts
 )
+
+// Prediction is a yes/no question people stake points on. Points are a
+// game score: they can't be bought, sold, paid out or sent to anyone.
+type Prediction struct {
+	Q string `json:"q"`
+	// Closes: no bet made at or after this time counts.
+	Closes int64 `json:"closes"`
+	// Resolves: when the author will settle it (at or after Closes).
+	Resolves int64 `json:"resolves"`
+	// Rule says how the answer will be decided, e.g. the price source.
+	Rule string `json:"rule"`
+	// Oracle, for questions an automated account settles from public data.
+	Oracle *Oracle `json:"oracle,omitempty"`
+}
+
+// Oracle describes a question settled from a public price feed.
+type Oracle struct {
+	Feed  string `json:"feed"`            // "coingecko"
+	Asset string `json:"asset"`           // coin id, e.g. "bitcoin"
+	Op    string `json:"op"`              // "above": price > Value; "beats": Asset's % change beats Vs's
+	Value string `json:"value,omitempty"` // decimal price in USD, for "above"
+	Vs    string `json:"vs,omitempty"`    // coin id, for "beats"
+	// Start prices (USD) when the question was asked, for "beats".
+	AssetStart string `json:"asset_start,omitempty"`
+	VsStart    string `json:"vs_start,omitempty"`
+}
+
+// PredictCategories are the channels a prediction may use.
+var PredictCategories = []string{"crypto", "sports", "world", "tech", "culture", "fun"}
+
+const (
+	MaxBetPoints      = 10000
+	MaxPredictionSize = 2048
+	MaxPredictionOpen = 90 * 24 * 60 * 60 // closes at most 90 days after it is asked
+	MaxResolveDelay   = 30 * 24 * 60 * 60 // resolves at most 30 days after it closes
+)
+
+var (
+	coinRe   = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+	pointsRe = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
+)
+
+// BetPoints is a bet's stake, or 0 if the content isn't a valid stake.
+func BetPoints(content string) int {
+	if !pointsRe.MatchString(content) {
+		return 0
+	}
+	n, _ := strconv.Atoi(content)
+	if n > MaxBetPoints {
+		return 0
+	}
+	return n
+}
+
+// ParsePrediction reads and checks a prediction's content.
+func ParsePrediction(e Event) (*Prediction, error) {
+	var p Prediction
+	if err := json.Unmarshal([]byte(e.Content), &p); err != nil {
+		return nil, invalid("prediction content")
+	}
+	if q := utf8.RuneCountInString(strings.TrimSpace(p.Q)); q < 5 || q > 200 || utf8.RuneCountInString(p.Rule) > 500 || strings.TrimSpace(p.Rule) == "" {
+		return nil, invalid("prediction question or rule")
+	}
+	if p.Closes < e.CreatedAt+60 || p.Closes > e.CreatedAt+MaxPredictionOpen || p.Resolves < p.Closes || p.Resolves > p.Closes+MaxResolveDelay {
+		return nil, invalid("prediction times")
+	}
+	if o := p.Oracle; o != nil {
+		ok := o.Feed == "coingecko" && coinRe.MatchString(o.Asset)
+		switch o.Op {
+		case "above":
+			ok = ok && priceRe.MatchString(o.Value) && o.Vs == "" && o.AssetStart == "" && o.VsStart == ""
+		case "beats":
+			ok = ok && o.Value == "" && coinRe.MatchString(o.Vs) && o.Vs != o.Asset && priceRe.MatchString(o.AssetStart) && priceRe.MatchString(o.VsStart)
+		default:
+			ok = false
+		}
+		if !ok {
+			return nil, invalid("prediction oracle")
+		}
+	}
+	return &p, nil
+}
 
 // Prekey is a device's current message key. Senders encrypt each DM to
 // the recipient's live prekeys (v2 DMs); the device deletes the private
@@ -401,6 +487,22 @@ func Validate(e Event, now time.Time) error {
 			if !isID(h) {
 				return invalid("listing image")
 			}
+		}
+	case KindPredict:
+		if !slices.Contains(PredictCategories, e.Channel) || e.Recipient != "" || e.ReplyTo != "" || len(e.Content) > MaxPredictionSize {
+			return invalid("prediction fields")
+		}
+		if _, err := ParsePrediction(e); err != nil {
+			return err
+		}
+	case KindBet:
+		if (e.Channel != "yes" && e.Channel != "no") || e.Recipient != "" || !isID(e.ReplyTo) || BetPoints(e.Content) == 0 {
+			return invalid("bet fields")
+		}
+	case KindResolve:
+		if (e.Channel != "yes" && e.Channel != "no" && e.Channel != "void") || e.Recipient != "" || !isID(e.ReplyTo) ||
+			utf8.RuneCountInString(e.Content) > 500 {
+			return invalid("resolve fields")
 		}
 	case KindPost:
 		if (e.Channel != "" && !channelRe.MatchString(e.Channel)) || e.Recipient != "" {

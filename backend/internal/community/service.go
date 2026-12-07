@@ -144,8 +144,11 @@ func (s *Service) store(ctx context.Context, e cp.Event, origin string) (bool, e
 		if p, err := s.purged(ctx, tx, e.ID, e.PubKey); err != nil || p {
 			return err
 		}
+		if err := s.checkPrediction(ctx, tx, e); err != nil {
+			return err
+		}
 		content, deleted := e.Content, false
-		if e.Kind != cp.KindDelete {
+		if e.Kind != cp.KindDelete && e.Kind != cp.KindPredict && e.Kind != cp.KindBet && e.Kind != cp.KindResolve {
 			// A deletion can arrive before the event it deletes (sync order).
 			var n int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM community_events WHERE kind='delete' AND content=$1 AND pubkey=$2`, e.ID, e.PubKey).Scan(&n); err != nil {
@@ -321,7 +324,7 @@ type Channel struct {
 // Channels lists default channels and those active in the last 30 days.
 func (s *Service) Channels(ctx context.Context) ([]Channel, error) {
 	rows, err := s.DB.Query(ctx, `SELECT channel, count(*), max(created_at) FROM community_events
-		WHERE kind='post' AND NOT deleted AND created_at > $1 GROUP BY channel ORDER BY count(*) DESC LIMIT 100`,
+		WHERE kind='post' AND NOT deleted AND channel IS NOT NULL AND created_at > $1 GROUP BY channel ORDER BY count(*) DESC LIMIT 100`,
 		s.now().Add(-30*24*time.Hour).Unix())
 	if err != nil {
 		return nil, err

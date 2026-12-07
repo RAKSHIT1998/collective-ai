@@ -65,6 +65,8 @@ func (a *RelayAPI) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/relay/feed", read(a.feed))
 	mux.HandleFunc("GET /v1/relay/explore", read(a.explore))
 	mux.HandleFunc("GET /v1/relay/market", read(a.market))
+	mux.HandleFunc("GET /v1/relay/predictions", read(a.predictions))
+	mux.HandleFunc("GET /v1/relay/predictions/{id}", read(a.prediction))
 	mux.HandleFunc("GET /v1/relay/accounts", read(a.accounts))
 	mux.HandleFunc("GET /v1/relay/accounts/{handle}", read(a.accounts))
 	mux.HandleFunc("GET /v1/relay/prekeys/{pubkey}", read(a.prekeys))
@@ -132,8 +134,9 @@ func (a *RelayAPI) info(w http.ResponseWriter, r *http.Request) error {
 		"pow_bits": a.PowBits, "upload_pow_bits": a.PowBits,
 		"max_blob_bytes": MaxBlobBytes, "blob_quota_bytes": UserBlobQuota,
 		"follows_network_moderation": a.Svc.netPub() != nil,
-		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing, cp.KindAccount, cp.KindPrekey},
+		"kinds":                      []string{cp.KindProfile, cp.KindPost, cp.KindDM, cp.KindDelete, cp.KindFollow, cp.KindReaction, cp.KindRepost, cp.KindStory, cp.KindGroupMsg, cp.KindListing, cp.KindAccount, cp.KindPrekey, cp.KindPredict, cp.KindBet, cp.KindResolve},
 		"market_categories":          cp.MarketCategories,
+		"predict_categories":         cp.PredictCategories,
 		"peers":                      peers,
 	})
 	return nil
@@ -274,6 +277,24 @@ func (a *RelayAPI) market(w http.ResponseWriter, r *http.Request) error {
 		return httpx.E(400, "bad_query", "search text is too long")
 	}
 	evs, err := a.Svc.Market(r.Context(), cat, q, int64Query(r, "before"), limit)
+	return data(w, evs, err)
+}
+
+func (a *RelayAPI) predictions(w http.ResponseWriter, r *http.Request) error {
+	limit, err := httpx.IntQuery(r, "limit", 5000, 1, 20000)
+	if err != nil {
+		return err
+	}
+	evs, err := a.Svc.Predictions(r.Context(), int64Query(r, "since"), limit)
+	return data(w, evs, err)
+}
+
+func (a *RelayAPI) prediction(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" {
+		return httpx.Invalid("id", "not an event id")
+	}
+	evs, err := a.Svc.Prediction(r.Context(), id)
 	return data(w, evs, err)
 }
 

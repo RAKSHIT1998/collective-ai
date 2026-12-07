@@ -12,6 +12,8 @@
 //	NEWSBOT_PER_FEED  most new headlines per feed per check (default 5)
 //	NEWSBOT_IMAGES    "off" posts text only (default: attach the feed's picture)
 //	NEWSBOT_PACE      pause after each post, e.g. 4s (relays limit uploads per address)
+//	NEWSBOT_PREDICTIONS "off" turns off the Daily Calls bot (points-only crypto questions answered from CoinGecko)
+//	NEWSBOT_PRICE_API  CoinGecko-compatible API base for the Daily Calls bot (default https://api.coingecko.com/api/v3)
 //	NEWSBOT_SEED      base64 secret (32+ bytes): derive the bots' keys from it, for hosts with no lasting disk
 package main
 
@@ -99,13 +101,19 @@ func run() error {
 			return errors.New("NEWSBOT_PACE must be a duration such as 4s")
 		}
 	}
-	r := &newsbot.Runner{Seed: seed, Pace: pace, Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf, NoImages: os.Getenv("NEWSBOT_IMAGES") == "off", LocalImages: os.Getenv("NEWSBOT_IMAGES") == "local"}
+	r := &newsbot.Runner{Seed: seed, Pace: pace, Bots: bots, Relays: relays, KeyDir: dir, StateFile: dir + "/posted.json", PerFeed: per, Log: log.Printf, NoImages: os.Getenv("NEWSBOT_IMAGES") == "off", LocalImages: os.Getenv("NEWSBOT_IMAGES") == "local",
+		Predictions: os.Getenv("NEWSBOT_PREDICTIONS") != "off", PriceAPI: os.Getenv("NEWSBOT_PRICE_API")}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
 	case "once":
 		n, err := r.RunOnce(ctx)
 		log.Printf("posted %d headlines", n)
+		if r.Predictions {
+			p, perr := r.RunPredictions(ctx)
+			log.Printf("published %d prediction events", p)
+			err = errors.Join(err, perr)
+		}
 		return err
 	case "run":
 		r.Run(ctx, every)
