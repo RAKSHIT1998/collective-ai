@@ -22,3 +22,4 @@ sim-results/
 releases/
 .newsbot/
 apps/web/public/ort/
+.neon
