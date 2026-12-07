@@ -521,3 +521,29 @@ html[data-theme="light"] .ig .fx-item .ph { background: #f4f4f4; }
 .pr-pf-row .meta b{margin-left:auto;font-size:14px}
 .pr-pf-row .up{color:var(--pr-yes)}
 .pr-pf-row .down{color:var(--pr-no)}
+.sw{display:flex;flex-direction:column;gap:14px;max-width:520px;margin:0 auto;width:100%}
+.sw-card{display:flex;flex-direction:column;gap:6px}
+.sw-acct{font-size:12.5px;color:var(--fx-faint);font-family:ui-monospace,monospace}
+.sw-box{margin-top:10px;border-radius:16px;background:rgba(127,127,127,.08);padding:12px 14px}
+.sw-box+.sw-flip+.sw-box{margin-top:0}
+.sw-lbl{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--fx-faint)}
+.sw-row{display:flex;align-items:center;gap:10px;margin-top:6px}
+.sw-row input,.sw-row output{flex:1;min-width:0;background:none;border:0;outline:0;font:600 28px/1.2 ui-sans-serif,system-ui,sans-serif;color:var(--fx-text);padding:0;overflow:hidden;text-overflow:ellipsis}
+.sw-row select{font:700 15px ui-sans-serif,system-ui,sans-serif;padding:8px 10px;border-radius:999px;border:1px solid var(--fx-line,rgba(127,127,127,.3));background:var(--fx-bg,#fff);color:var(--fx-text)}
+.sw-usd{font-size:12.5px;color:var(--fx-faint);min-height:16px;margin-top:2px}
+.sw-flip{align-self:center;margin:-8px 0;z-index:1;width:36px;height:36px;border-radius:12px;border:3px solid var(--fx-bg,#fff);background:rgba(127,127,127,.18);color:var(--fx-text);cursor:pointer;font-weight:700}
+.sw-details{display:flex;flex-direction:column;gap:6px;font-size:13.5px;margin-top:8px}
+.sw-details>div{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.sw-details span{color:var(--fx-faint)}
+.sw-details b{text-align:right;font-weight:600}
+.sw-slip{display:flex;gap:6px}
+.sw-slip .fx-chip{padding:4px 10px;font-size:12.5px}
+.sw-warn{margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(240,80,80,.12);color:var(--pr-no,#d33);font-size:13px}
+.sw-go{justify-content:center;margin-top:12px;width:100%}
+.sw-done{margin-top:8px;font-size:13.5px}
+.sw-done.ok{color:var(--pr-yes)}
+.sw-done.bad{color:var(--pr-no)}
+.sw-about ul{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:13.5px;line-height:1.45}
+.sw-card,.sw-about{padding:18px 20px}
+.sw-row select{width:auto;flex:0 0 auto;margin:0}
+.sw-row input,.sw-row output{width:auto;flex:1 1 0;margin:0}
