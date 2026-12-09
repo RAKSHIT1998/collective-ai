@@ -25,6 +25,8 @@ import { EditInterests, MarketView, PayRequest, WalletView } from '@/lib/communi
 import { PredictView } from '@/lib/predictViews';
 import { SwapView } from '@/lib/swapView';
 import { CryptoView } from '@/lib/cryptoView';
+import { BasePayModal, BaseReceiveCard } from '@/lib/basePayView';
+import { baseAddress } from '@core/basePay';
 
 type Tab = 'home' | 'explore' | 'predict' | 'spaces' | 'market' | 'wallet' | 'swap' | 'crypto' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
 const NAV: { k: Tab | 'create'; ico: IconName; label: string }[] = [
@@ -381,6 +383,7 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
   const [username, setUsername] = useState<string | null>(me ? handle : null);
   const [view, setView] = useState<'grid' | 'posts'>('posts');
   const [edit, setEdit] = useState(false);
+  const [tipping, setTipping] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   // Each part loads on its own, so a slow or failing request (a relay waking
   // up, say) doesn't hold up the rest or leave the page on "Loading…".
@@ -418,6 +421,7 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
               }}>{following ? 'Following' : 'Follow'}</button>
               <button className="fx-btn small ghost" onClick={() => onMessage(pubkey)}>Message</button>
               {p?.wallet ? <button className="fx-btn small ghost" onClick={() => onPay({ to: p.wallet!, note: nameOf(author) })}>Pay</button> : null}
+              {baseAddress(p?.wallet_base) ? <button className="fx-btn small ghost" data-test="tip-base" onClick={() => setTipping(true)}>Tip</button> : null}
               <button className="ig-icon" onClick={async () => { const m = await shareLink(profileUrl(username ?? pubkey), `${nameOf(author)} on Collective`); if (m) toast(m); }} aria-label="Share profile"><Icon name="share" /></button>
             </>}
           </div>
@@ -451,6 +455,7 @@ function Profile({ social, pubkey, onTag, onMessage, toast, onPerson, onPay, han
       )) : <div className="ig-empty"><b>No posts yet</b></div>}
       {editInterests ? <EditInterests social={social} onClose={() => { setEditInterests(false); void load(); }} toast={toast} /> : null}
       {edit ? <EditProfile social={social} onClose={() => { setEdit(false); void load(); }} toast={toast} /> : null}
+      {tipping && p?.wallet_base ? <BasePayModal payee={p.wallet_base} payeeName={nameOf(author)} title={`Tip ${nameOf(author)}`} toast={toast} onClose={() => setTipping(false)} /> : null}
     </div>
   );
 }
@@ -932,7 +937,7 @@ export default function CommunityPage() {
                 : tab === 'market' ? <MarketView social={social} onPerson={openPerson} onPay={payTo} toast={toast} />
                 : tab === 'swap' ? <SwapView toast={toast} />
                 : tab === 'crypto' ? <CryptoView social={social} toast={toast} />
-                : tab === 'wallet' ? <WalletView social={social} pay={pay} clearPay={() => setPay(null)} toast={toast} />
+                : tab === 'wallet' ? <><BaseReceiveCard social={social} toast={toast} /><WalletView social={social} pay={pay} clearPay={() => setPay(null)} toast={toast} /></>
                 : tab === 'explore' ? <Explore social={social} onPerson={openPerson} tag={tag} setTag={setTag} toast={toast} />
                 : tab === 'discover' ? <DiscoverView social={social} onMessage={message} toast={toast} />
                 : tab === 'messages' ? <Messages social={social} openPeer={dmPeer} toast={toast} />

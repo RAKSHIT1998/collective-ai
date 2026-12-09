@@ -70,10 +70,12 @@ export interface Profile {
   bot?: boolean;
   /** Solana address (base58) for receiving payments; public. */
   wallet?: string;
+  /** Base (0x…) address for receiving payments and tips in USDC or ETH; public. */
+  wallet_base?: string;
 }
 
 /** Profile fields kept when the name, about or Discover card changes. */
-export type ProfileExtras = Pick<Profile, 'interests' | 'bot' | 'wallet'>;
+export type ProfileExtras = Pick<Profile, 'interests' | 'bot' | 'wallet' | 'wallet_base'>;
 export const MAX_INTERESTS = 12;
 
 export type RandomBytes = (n: number) => Uint8Array;
@@ -142,6 +144,10 @@ export function profileEvent(id: CommunityIdentity, name: string, about: string,
   if (extras.wallet) {
     if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(extras.wallet)) throw new Error('That is not a Solana address.');
     p.wallet = extras.wallet;
+  }
+  if (extras.wallet_base) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(extras.wallet_base) || /^0x0{40}$/.test(extras.wallet_base)) throw new Error('That is not a Base address (0x followed by 40 characters).');
+    p.wallet_base = extras.wallet_base;
   }
   if (about.trim()) p.about = about.trim().slice(0, 280);
   if (discover) {

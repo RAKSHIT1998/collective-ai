@@ -13,6 +13,9 @@ import {
 import { random } from './community';
 import { Avatar, Img, Modal, ago, errText, nameOf, toJpeg } from './communityUi';
 import { forgetWallet, loadCluster, loadLockedWallet, saveCluster, saveLockedWallet } from './wallet';
+import { baseAddress, listingCharge } from '@core/basePay';
+import { BASE_EXPLORER } from '@core/swap';
+import { BasePayModal } from './basePayView';
 
 // ---------------------------------------------------------------- interests
 
@@ -130,8 +133,20 @@ function ItemModal({ item, social, onClose, onPerson, onPay, toast, onChanged }:
   toast: (s: string) => void; onChanged: () => void;
 }) {
   const [msg, setMsg] = useState('Hi! Is this still available?');
+  const [paying, setPaying] = useState(false);
   const mine = item.event.pubkey === social.me;
   const l = item.listing;
+  const charge = listingCharge(l);
+  if (paying && charge && l.pay_base) {
+    return (
+      <BasePayModal payee={l.pay_base} payeeName={nameOf(item.seller)} charge={charge} title={`Pay for “${l.title}”`} toast={toast}
+        onClose={() => setPaying(false)}
+        onPaid={async (p) => {
+          try { await social.askSeller(item, `I paid ${p.amount} ${p.asset} on Base for “${l.title}”: ${BASE_EXPLORER}/tx/${p.hash}`); toast('Receipt sent to the seller: see Messages'); }
+          catch (e) { toast(errText(e)); }
+        }} />
+    );
+  }
   return (
     <Modal title={l.title} onClose={onClose}>
       {l.images?.length ? <div className={`fx-imgs ${l.images.length === 1 ? 'one' : ''}`} style={{ marginTop: 0 }}>{l.images.map((h) => <Img key={h} load={() => social.image(h)} alt={l.title} />)}</div> : null}
@@ -160,6 +175,11 @@ function ItemModal({ item, social, onClose, onPerson, onPay, toast, onChanged }:
               ⛓ Pay with my wallet
             </button>
           ) : null}
+          {charge ? (
+            <button className="fx-btn ghost" data-test="pay-base" style={{ marginTop: 12 }} onClick={() => setPaying(true)}>
+              ◆ Pay with crypto on Base (USDC or ETH)
+            </button>
+          ) : null}
         </>
       )}
     </Modal>
@@ -168,6 +188,8 @@ function ItemModal({ item, social, onClose, onPerson, onPay, toast, onChanged }:
 
 function SellModal({ social, onClose, onListed, toast }: { social: SocialClient; onClose: () => void; onListed: () => void; toast: (s: string) => void }) {
   const myWallet = social.author(social.me).profile?.wallet;
+  const myBase = baseAddress(social.author(social.me).profile?.wallet_base);
+  const [payToBase, setPayToBase] = useState(!!myBase);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<MarketCategory>('electronics');
   const [price, setPrice] = useState('');
@@ -224,11 +246,17 @@ function SellModal({ social, onClose, onListed, toast }: { social: SocialClient;
           Let buyers pay my wallet ({myWallet.slice(0, 4)}…{myWallet.slice(-4)})
         </label>
       ) : <p style={{ color: 'var(--fx-faint)', fontSize: 12.5 }}>Set up a wallet and publish its address to let buyers pay you in SOL.</p>}
+      {myBase ? (
+        <label className="row" style={{ cursor: 'pointer', marginTop: 8 }}>
+          <input type="checkbox" data-test="pay-to-base" checked={payToBase} onChange={(e) => setPayToBase(e.target.checked)} style={{ width: 'auto' }} />
+          Let buyers pay my Base address in USDC or ETH ({myBase.slice(0, 6)}…{myBase.slice(-4)})
+        </label>
+      ) : <p style={{ color: 'var(--fx-faint)', fontSize: 12.5 }}>Publish a Base address in Wallet to let buyers pay you in USDC or ETH.</p>}
       <p style={{ color: 'var(--fx-faint)', fontSize: 12 }}>Your listing and photos are public and signed by your key. Photos are re-encoded, which removes their location data.</p>
       <button className="fx-btn" disabled={busy || !title.trim() || !price.trim()} onClick={async () => {
         setBusy(true);
         try {
-          await social.sell(category, { title, price: price.trim(), currency, condition, area, description, pay: payToWallet ? myWallet : undefined }, photos.map((p) => p.bytes));
+          await social.sell(category, { title, price: price.trim(), currency, condition, area, description, pay: payToWallet ? myWallet : undefined, pay_base: payToBase && myBase ? myBase : undefined }, photos.map((p) => p.bytes));
           toast('Listed: signed and sent to your relays');
           onListed();
         } catch (e) { toast(errText(e)); setBusy(false); }

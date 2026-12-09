@@ -280,6 +280,15 @@ var (
 )
 
 // IsSolanaAddress reports whether s is a base58 string that decodes to 32 bytes.
+var evmRe = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+
+// IsEVMAddress reports whether s is a non-zero Ethereum-style address
+// (0x and 40 hex digits), as used on Base.
+func IsEVMAddress(s string) bool {
+	return evmRe.MatchString(s) && strings.Trim(s[2:], "0") != ""
+}
+
+// IsSolanaAddress reports whether s is a Solana address.
 func IsSolanaAddress(s string) bool {
 	if !b58Re.MatchString(s) {
 		return false
@@ -376,6 +385,9 @@ type Profile struct {
 	// Wallet is a Solana address (base58) the person publishes to receive
 	// payments. Public; the private key never leaves their device.
 	Wallet string `json:"wallet,omitempty"`
+	// WalletBase is a Base (Ethereum-style, 0x…) address the person
+	// publishes to receive payments and tips in USDC or ETH. Public.
+	WalletBase string `json:"wallet_base,omitempty"`
 }
 
 // Listing is something offered for sale in the market. Public. Buyers
@@ -389,7 +401,8 @@ type Listing struct {
 	Images      []string `json:"images,omitempty"`
 	Area        string   `json:"area,omitempty"` // coarse, typed by the seller
 	Condition   string   `json:"condition,omitempty"`
-	Pay         string   `json:"pay,omitempty"` // Solana address for payment
+	Pay         string   `json:"pay,omitempty"`      // Solana address for payment
+	PayBase     string   `json:"pay_base,omitempty"` // Base (0x…) address for payment in USDC or ETH
 }
 
 // EventImages returns the image hashes an event's content refers to.
@@ -510,6 +523,9 @@ func Validate(e Event, now time.Time) error {
 		if p.Wallet != "" && !IsSolanaAddress(p.Wallet) {
 			return invalid("profile wallet")
 		}
+		if p.WalletBase != "" && !IsEVMAddress(p.WalletBase) {
+			return invalid("profile Base wallet")
+		}
 	case KindAccount:
 		if !IsHandle(e.Channel) || e.Recipient != "" || e.ReplyTo != "" || len(e.Content) > MaxAccountSize {
 			return invalid("account fields")
@@ -539,7 +555,8 @@ func Validate(e Event, now time.Time) error {
 		}
 		if t := utf8.RuneCountInString(strings.TrimSpace(l.Title)); t == 0 || t > 100 || utf8.RuneCountInString(l.Description) > 2000 ||
 			!priceRe.MatchString(l.Price) || !currencyRe.MatchString(l.Currency) || len(l.Images) > MaxImages ||
-			utf8.RuneCountInString(l.Area) > 60 || utf8.RuneCountInString(l.Condition) > 30 || (l.Pay != "" && !IsSolanaAddress(l.Pay)) {
+			utf8.RuneCountInString(l.Area) > 60 || utf8.RuneCountInString(l.Condition) > 30 || (l.Pay != "" && !IsSolanaAddress(l.Pay)) ||
+			(l.PayBase != "" && !IsEVMAddress(l.PayBase)) {
 			return invalid("listing content")
 		}
 		for _, h := range l.Images {

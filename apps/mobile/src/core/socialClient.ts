@@ -53,7 +53,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 const EMPTY_STATS: Stats = { reactions: {}, reposts: 0, replies: 0 };
 const q = encodeURIComponent;
 
-const extrasOf = (p: Profile | null | undefined) => ({ interests: p?.interests, bot: p?.bot, wallet: p?.wallet });
+const extrasOf = (p: Profile | null | undefined) => ({ interests: p?.interests, bot: p?.bot, wallet: p?.wallet, wallet_base: p?.wallet_base });
 
 export class SocialClient {
   private profiles = new Map<string, Profile | null>();
@@ -162,7 +162,12 @@ export class SocialClient {
     await this.updateExtras({ wallet: address ?? undefined });
   }
 
-  private async updateExtras(change: Partial<Pick<Profile, 'interests' | 'wallet'>>): Promise<void> {
+  /** Publishes (or with null removes) the Base address people can pay and tip in USDC or ETH. */
+  async setBaseWallet(address: string | null): Promise<void> {
+    await this.updateExtras({ wallet_base: address ?? undefined });
+  }
+
+  private async updateExtras(change: Partial<Pick<Profile, 'interests' | 'wallet' | 'wallet_base'>>): Promise<void> {
     await this.loadProfiles([this.me], true);
     const cur = this.profiles.get(this.me);
     const ev = profileEvent(this.identity(), cur?.name ?? 'Member', cur?.about ?? '', nowSec(), cur?.discover, { ...extrasOf(cur), ...change });

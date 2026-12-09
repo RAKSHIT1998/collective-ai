@@ -136,3 +136,23 @@ on-chain (symbol and decimals) and on GeckoTerminal.
   average cost, profit/loss) and the portfolio total matched the made-up
   balances at real prices.
 - The phone layout (iPhone 14) has no sideways scrolling.
+
+## Paying people on Base: listings and tips
+
+People publish a Base address (0x…) in **Wallet → Get paid on Base**. It goes into their signed profile as `wallet_base`, and the relay refuses anything that isn't a 0x address of 40 hex characters (or is the zero address). Solana addresses are refused, with a message saying why.
+
+- **Listings.** When a seller has a Base address, Sell offers "Let buyers pay my Base address". The listing then carries `pay_base`, and the item gets a **Pay with crypto on Base** button. A price in USDC or ETH is paid exactly. A price in USD is paid as the same number of USDC (1 USDC ≈ 1 USD, as the page says). For any other currency, the buyer and seller agree the amount and the buyer types it in. After paying, the buyer's app sends the seller an encrypted message with the Basescan link.
+- **Tips.** A profile with a Base address shows **Tip**. The tipper picks USDC or ETH and an amount.
+- **Money flow.** Everything goes straight from the payer's wallet to the payee's address. Collective never holds the money.
+- **Fee.** With `NEXT_PUBLIC_SWAP_FEE_RECEIVER` set, Collective's 0.1% is a *second* transfer on top, so the payee gets the full amount. Checkout shows what the payee gets, the fee and the total. The payment is sent first, and the payer can decline the fee in their wallet; the payment still stands. With no fee address there is no fee.
+- **Finality.** Payments on Base are final. Collective can't reverse them or settle disputes, and the page says so.
+
+Testing: there are unit tests for charges, transfer encoding and fees (`apps/mobile/__tests__/basePay.test.ts`) and Go tests for profile and listing validation. In headless Chromium, with two labelled test accounts and a stand-in wallet that recorded transactions instead of sending them, I tested:
+- a seller publishing an address, with a Solana address refused;
+- listing a 12.5 USD item;
+- the buyer's two transfers: 12.5 USDC to the seller and 0.0125 USDC to the fee address;
+- the receipt message arriving;
+- a 0.005 ETH tip, plus 0.000005 ETH to the fee address;
+- the phone layout.
+
+Both USDC transfers were also simulated on Base mainnet (`eth_simulateV1`) against the live fee address, and both succeeded with the expected amounts. No payment with real funds has been made.
