@@ -594,3 +594,20 @@ html[data-theme="light"] .ig .fx-item .ph { background: #f4f4f4; }
 .cx-crowd .cx-q b{white-space:nowrap;color:var(--pr-yes)}
 .sw-fine{font-size:12px;color:var(--fx-faint);margin:6px 0 0}
 @media (max-width:520px){.cx-main{grid-template-columns:1.2fr 1fr}.cx-vol{display:none}.cx-stats,.cx-pos{grid-template-columns:1fr}}
+/* Earn: liquidity pools */
+.ex-row{display:grid;grid-template-columns:1.4fr 1fr .8fr;align-items:center;gap:8px;width:100%;background:none;border:0;border-bottom:1px solid var(--fx-line,rgba(127,127,127,.15));padding:12px 4px;cursor:pointer;color:var(--fx-text);text-align:left;font:inherit}
+.ex-row:hover{background:rgba(127,127,127,.05)}
+.ex-row.ex-hdr{cursor:default;font-size:12px;color:var(--fx-faint);padding:4px 4px 8px}
+.ex-row.ex-hdr:hover{background:none}
+.ex-row.ex-hdr span:last-child,.ex-row .cx-px{text-align:right;justify-self:end}
+.ex-risk{margin-top:8px;font-size:13.5px}
+.ex-risk summary{cursor:pointer;font-weight:600;color:var(--pr-no,#d33)}
+.ex-risk ul{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:8px;line-height:1.45;color:var(--fx-text)}
+.sw-max{background:none;border:0;padding:0;color:var(--fx-faint);font:inherit;cursor:pointer;text-decoration:underline dotted}
+.sw-row>b{font-size:15px}
+@media (max-width:600px){.ex-row{grid-template-columns:1.3fr 1fr .8fr;font-size:13.5px}}
+.fx-seg{display:flex;gap:6px;margin:0 0 12px}
+.ex-c{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ex-c small{color:var(--fx-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ex-c.ex-r{text-align:right;align-items:flex-end}
+.cx-title b{white-space:nowrap}

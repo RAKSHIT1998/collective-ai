@@ -156,3 +156,23 @@ Testing: there are unit tests for charges, transfer encoding and fees (`apps/mob
 - the phone layout.
 
 Both USDC transfers were also simulated on Base mainnet (`eth_simulateV1`) against the live fee address, and both succeeded with the expected amounts. No payment with real funds has been made.
+
+## Earn: providing liquidity (Aerodrome classic pools)
+
+**Earn** (under Crypto, next to Markets and Swap) lets people put two tokens into an Aerodrome classic pool on Base and earn a share of its trading fees. Each pool's fee is 0.05%–1% of every trade.
+
+- **Pools.** There are 11 pools, and both tokens in each are on the verified token list. I chose them by asking Aerodrome's router for every pair (`poolFor`), keeping pools with tokens minted, and checking liquidity on GeckoTerminal. Their addresses are in `apps/mobile/src/core/liquidity.ts`. Live numbers are read when the page loads: reserves, supply and fee from Base, and liquidity, 24h volume and prices from GeckoTerminal. The yearly estimate is the last 24 hours of fees × 365 ÷ liquidity, labelled as such. Rates above 100% are flagged as unusual.
+- **Deposit.** The person types one amount and the other fills in at the pool's ratio. Each token gets an exact-amount approval, then the router's `addLiquidity`, or `addLiquidityETH` for the ETH side. Each amount may come in up to 0.5% lower before the deposit is refused. LP tokens go to the person's wallet.
+- **Position.** This shows the LP balance, the tokens behind it and its value. "Fees ready to collect" reads `claimFees()` as a call from the holder. "Compared with holding" (impermanent loss before fees) uses the deposits made on this device, stored under `collective.lp.v1.<account>`.
+- **Withdraw.** The person picks 25%, 50%, 75% or 100%. There is an exact approval of those LP tokens, then `removeLiquidity`, or `removeLiquidityETH` to receive ETH. **Collect fees** calls `claimFees()` on the pool.
+- **No staking.** Every classic-pool gauge is marked not alive in Aerodrome's Voter, and the reward periods ended on 22 Oct 2026, so there are no AERO rewards and no staking. The page says so.
+- **Disclosures.** The page states the risks: impermanent loss, estimates that change daily, and third-party contract risk. Collective takes **no fee** on liquidity. Taking one would mean extra transfers on every deposit.
+
+Testing:
+- **Unit tests:** call encoding, token order, maths, a real GeckoTerminal response and the deposit record (`apps/mobile/__tests__/liquidity.test.ts`).
+- **Live simulation:** `LIVE_BASE=1 NODE_USE_ENV_PROXY=1 npx jest liveLiquidity` simulates a full cycle on Base mainnet with `eth_simulateV1`:
+  - deposit 0.1 ETH + 151.4 USDC → the expected LP tokens;
+  - another account trades 2,000 USDC through the pool → this position can collect 0.003886 USDC, its exact share of the 0.3% fee;
+  - withdraw all → 151.4 USDC back and 0 LP left.
+- **Browser test:** headless Chromium with a stand-in wallet, real pool data and made-up balances. The page built two deposit transactions (approve USDC, `addLiquidityETH` with 0.05 ETH), a 50% withdrawal (approve LP, `removeLiquidityETH`) and `claimFees`. Those exact transactions were replayed in `eth_simulateV1` on Base mainnet and all succeeded; the withdrawal left half the LP tokens. The phone layout was also checked.
+- **Not done:** a deposit with real funds.

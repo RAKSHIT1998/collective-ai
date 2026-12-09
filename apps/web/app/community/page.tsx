@@ -25,14 +25,15 @@ import { EditInterests, MarketView, PayRequest, WalletView } from '@/lib/communi
 import { PredictView } from '@/lib/predictViews';
 import { SwapView } from '@/lib/swapView';
 import { CryptoView } from '@/lib/cryptoView';
+import { EarnView } from '@/lib/earnView';
 import { BasePayModal, BaseReceiveCard } from '@/lib/basePayView';
 import { baseAddress } from '@core/basePay';
 
-type Tab = 'home' | 'explore' | 'predict' | 'spaces' | 'market' | 'wallet' | 'swap' | 'crypto' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
+type Tab = 'home' | 'explore' | 'predict' | 'spaces' | 'market' | 'wallet' | 'swap' | 'earn' | 'crypto' | 'discover' | 'messages' | 'groups' | 'profile' | 'settings';
 const NAV: { k: Tab | 'create'; ico: IconName; label: string }[] = [
   { k: 'home', ico: 'home', label: 'Home' }, { k: 'explore', ico: 'search', label: 'Explore' }, { k: 'predict', ico: 'chart', label: 'Predict' }, { k: 'crypto', ico: 'trend', label: 'Crypto' },
   { k: 'spaces', ico: 'hash', label: 'Spaces' }, { k: 'market', ico: 'bag', label: 'Market' },
-  { k: 'wallet', ico: 'wallet', label: 'Wallet' }, { k: 'swap', ico: 'swap', label: 'Swap' }, { k: 'discover', ico: 'flame', label: 'Discover' }, { k: 'messages', ico: 'send', label: 'Messages' },
+  { k: 'wallet', ico: 'wallet', label: 'Wallet' }, { k: 'swap', ico: 'swap', label: 'Swap' }, { k: 'earn', ico: 'drop', label: 'Earn' }, { k: 'discover', ico: 'flame', label: 'Discover' }, { k: 'messages', ico: 'send', label: 'Messages' },
   { k: 'groups', ico: 'users', label: 'Groups' }, { k: 'create', ico: 'plus', label: 'Create' }, { k: 'profile', ico: 'user', label: 'Profile' },
 ];
 
@@ -935,8 +936,16 @@ export default function CommunityPage() {
                 : tab === 'predict' ? <PredictView social={social} onPerson={openPerson} toast={toast} />
                 : tab === 'spaces' ? <Spaces social={social} onPerson={openPerson} onTag={openTag} toast={toast} />
                 : tab === 'market' ? <MarketView social={social} onPerson={openPerson} onPay={payTo} toast={toast} />
-                : tab === 'swap' ? <SwapView toast={toast} />
-                : tab === 'crypto' ? <CryptoView social={social} toast={toast} />
+                : tab === 'swap' || tab === 'earn' || tab === 'crypto' ? (
+                  <>
+                    <div className="fx-seg" role="tablist" aria-label="Crypto">
+                      {([['crypto', 'Markets'], ['swap', 'Swap'], ['earn', 'Earn']] as const).map(([k, l]) => (
+                        <button key={k} role="tab" aria-selected={tab === k} className={`fx-chip ${tab === k ? 'on' : ''}`} onClick={() => go(k)}>{l}</button>
+                      ))}
+                    </div>
+                    {tab === 'swap' ? <SwapView toast={toast} /> : tab === 'earn' ? <EarnView toast={toast} /> : <CryptoView social={social} toast={toast} />}
+                  </>
+                )
                 : tab === 'wallet' ? <><BaseReceiveCard social={social} toast={toast} /><WalletView social={social} pay={pay} clearPay={() => setPay(null)} toast={toast} /></>
                 : tab === 'explore' ? <Explore social={social} onPerson={openPerson} tag={tag} setTag={setTag} toast={toast} />
                 : tab === 'discover' ? <DiscoverView social={social} onMessage={message} toast={toast} />

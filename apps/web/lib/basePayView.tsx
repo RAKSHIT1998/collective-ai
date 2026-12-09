@@ -7,34 +7,12 @@ import { useEffect, useState } from 'react';
 import type { Charge, PayAsset } from '@core/basePay';
 import { PAY_ASSETS, baseAddress, payToken, paymentCalls } from '@core/basePay';
 import type { SocialClient } from '@core/socialClient';
-import { BASE_CHAIN_HEX, BASE_EXPLORER, BASE_RPC, balanceOfData, decodeUint, feeConfig, formatUnits, isNative, parseUnits } from '@core/swap';
+import { BASE_EXPLORER, balanceOfData, decodeUint, feeConfig, formatUnits, isNative, parseUnits } from '@core/swap';
 import { Modal, errText } from './communityUi';
+import { connectOnBase, short, waitReceipt, wallet } from './evm';
 
-type Eip1193 = { request(a: { method: string; params?: unknown[] }): Promise<unknown> };
-const wallet = (): Eip1193 | null => (typeof window === 'undefined' ? null : ((window as unknown as { ethereum?: Eip1193 }).ethereum ?? null));
 const FEE_RECEIVER = process.env.NEXT_PUBLIC_SWAP_FEE_RECEIVER;
 const FEE = feeConfig(FEE_RECEIVER);
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-
-async function connectOnBase(p: Eip1193): Promise<string> {
-  const a = ((await p.request({ method: 'eth_requestAccounts' })) as string[])[0];
-  if (!a) throw new Error('No account in your wallet.');
-  if (String(await p.request({ method: 'eth_chainId' })) !== BASE_CHAIN_HEX) {
-    try { await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: BASE_CHAIN_HEX }] }); } catch (e) {
-      if ((e as { code?: number }).code !== 4902) throw e;
-      await p.request({ method: 'wallet_addEthereumChain', params: [{ chainId: BASE_CHAIN_HEX, chainName: 'Base', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [BASE_RPC], blockExplorerUrls: [BASE_EXPLORER] }] });
-    }
-  }
-  return a;
-}
-async function waitReceipt(p: Eip1193, hash: string): Promise<boolean> {
-  for (let i = 0; i < 120; i++) {
-    const r = (await p.request({ method: 'eth_getTransactionReceipt', params: [hash] })) as { status?: string } | null;
-    if (r?.status) return r.status === '0x1';
-    await new Promise((ok) => setTimeout(ok, 2000));
-  }
-  throw new Error('Still waiting for Base after 4 minutes. Check the transaction on Basescan.');
-}
 
 export interface Paid { hash: string; asset: PayAsset; amount: string; feePaid: boolean }
 

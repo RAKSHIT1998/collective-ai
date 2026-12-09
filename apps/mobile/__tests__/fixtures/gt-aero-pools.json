@@ -1,0 +1,60 @@
+{
+ "data": [
+  {
+   "id": "base_0x6cdcb1c4a4d1c3c6d054b27ac5b77e89eafb971d",
+   "type": "pool",
+   "attributes": {
+    "address": "0x6cdcb1c4a4d1c3c6d054b27ac5b77e89eafb971d",
+    "name": "AERO / USDC",
+    "reserve_in_usd": "2436031.0596",
+    "volume_usd": {
+     "h24": "388434.220069512"
+    },
+    "base_token_price_usd": "0.346755732414561",
+    "quote_token_price_usd": "1.00510312707917"
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "base_0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "base_0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      "type": "token"
+     }
+    }
+   }
+  },
+  {
+   "id": "base_0xcdac0d6c6c59727a65f871236188350531885c43",
+   "type": "pool",
+   "attributes": {
+    "address": "0xcdac0d6c6c59727a65f871236188350531885c43",
+    "name": "USDC / WETH",
+    "reserve_in_usd": "466507.909",
+    "volume_usd": {
+     "h24": "117362.37711047"
+    },
+    "base_token_price_usd": "1.0014206564671",
+    "quote_token_price_usd": "1511.75"
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "base_0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "base_0x4200000000000000000000000000000000000006",
+      "type": "token"
+     }
+    }
+   }
+  }
+ ]
+}
